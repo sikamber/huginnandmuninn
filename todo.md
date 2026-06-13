@@ -1,3 +1,2 @@
-- Move "Store" logic to data access module/namespace
-- Implement other models
-- Try AI-connecting it to the frontend
+- Revisit quest/quest-line status terminology (available/active/tracked vs. available/current/tracked)
+- Surface `prerequisite_id` in tools/UI

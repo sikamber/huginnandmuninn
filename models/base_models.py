@@ -1,6 +1,7 @@
 from datetime import date, datetime
-from typing import Literal, Any
-from sqlmodel import SQLModel, Field, Session
+from typing import Literal
+from sqlalchemy import String
+from sqlmodel import SQLModel, Field
 
 LevelType = Literal["low", "medium", "high"]
 StatusType = Literal["available", "active", "tracked", "done", "evaluated"]
@@ -8,13 +9,13 @@ StatusType = Literal["available", "active", "tracked", "done", "evaluated"]
 
 class ItemFields(SQLModel):
     title: str = ""
-    description: str = ""
-    created_at: datetime = datetime.now()
-    updated_at: datetime = datetime.now()
+    text: str = ""
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
 
 
 class ActionableFields(ItemFields):
-    status: StatusType = "active"
+    status: StatusType = Field(default="active", sa_type=String)
     completed_at: datetime | None = None
     deadline: datetime | None = Field(
         default=None,
@@ -22,10 +23,11 @@ class ActionableFields(ItemFields):
     )
     threat_level: LevelType | None = Field(
         default=None,
+        sa_type=String,
         description="How much does this item require attention/how critical would it be to miss",
     )
     energy: LevelType | None = Field(
-        default=None, description="The energy level/focus required by the item"
+        default=None, sa_type=String, description="The energy level/focus required by the item"
     )
     size: int | None = Field(default=None, description="Fibonacci size")
     defer_until: datetime | None = Field(
@@ -39,7 +41,7 @@ class ActionableFields(ItemFields):
     user_review_text: str | None = Field(
         default=None, description="Text for the user when reviewing"
     )
-    last_user_review: date = Field(
-        default=datetime.now(),
+    last_user_review: datetime = Field(
+        default_factory=datetime.now,
         description="Timestamp for last time user reviewed item. Initial value is creation date.",
     )

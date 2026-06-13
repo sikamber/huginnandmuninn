@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-type Mode = "inbox" | "processing" | "quests" | "dashboard";
+type Mode = "inbox" | "processing" | "quests" | "dashboard" | "ai_calls";
 type Energy = "low" | "medium" | "high";
 
 interface TaskData {
@@ -11,7 +11,6 @@ interface TaskData {
   threat_level: "high" | "medium" | "low";
   energy?: string;
   due_days?: number;
-  deadline_type?: string;
 }
 
 interface QuestData {
@@ -44,23 +43,27 @@ interface ReviewSubItem {
   id: string;
   title: string;
   status: string;
-  description?: string;
+}
+
+interface GMNote {
+  id: string;
+  title: string;
+  text: string;
+  trigger_type?: string | null;
+  note_type?: string | null;
+  trigger_date?: string | null;
 }
 
 interface ReviewItem {
   kind: "inbox" | "review";
   id: string;
-  content?: string;
-  energy?: string;
-  threat_level?: string;
   type?: "task" | "quest" | "quest_line";
   title?: string;
-  description?: string;
-  notes?: string;
-  user_review_notes?: string;
+  text?: string;
   status?: string;
-  days_overdue?: number;
-  next_user_review?: string;
+  user_review_text?: string;
+  last_user_review?: string;
+  gm_notes?: GMNote[];
   tasks?: ReviewSubItem[];
   quests?: ReviewSubItem[];
 }
@@ -82,6 +85,7 @@ const MODES: { id: Mode; label: string }[] = [
   { id: "processing", label: "Processing" },
   { id: "quests", label: "Quests" },
   { id: "dashboard", label: "Dashboard" },
+  { id: "ai_calls", label: "AI Calls" },
 ];
 
 const ENERGY_LEVELS: Energy[] = ["low", "medium", "high"];
@@ -166,7 +170,7 @@ function QuestOverview({ data }: { data: QuestOverviewData }) {
 
   return (
     <div style={{ fontSize: "0.9rem" }}>
-      {empty && <div style={{ color: "var(--c-text-muted)" }}>No tracked quests right now.</div>}
+      {empty && <div style={{ color: "var(--c-text-muted)" }}>No quests in this view.</div>}
 
       {data.quest_lines.map(ql => (
         <div key={ql.id} style={{ marginBottom: "1.25rem" }}>
@@ -360,9 +364,12 @@ function Processing({ energy }: { energy: Energy | null }) {
   function getContext() {
     if (!item) return "";
     if (item.kind === "inbox") {
-      return `[Processing inbox item: "${item.content}"]\n`;
+      return `[Processing inbox item: "${item.text}"]\n`;
     }
-    return `[Processing ${TYPE_LABEL[item.type ?? ""] ?? item.type}: "${item.title}" — ${item.days_overdue}d overdue. Status: ${item.status}. Description: ${item.description ?? "none"}. Notes: ${item.notes ?? "none"}. Review note: ${item.user_review_notes ?? "none"}.]\n`;
+    const notes = (item.gm_notes ?? [])
+      .map(n => `- ${n.title}${n.text ? `: ${n.text}` : ""}${n.trigger_date ? ` (due ${n.trigger_date})` : ""}`)
+      .join("\n");
+    return `[Processing ${TYPE_LABEL[item.type ?? ""] ?? item.type}: "${item.title}". Status: ${item.status}. Text: ${item.text || "none"}. Review note: ${item.user_review_text ?? "none"}.${notes ? `\nGM notes:\n${notes}` : ""}]\n`;
   }
 
   return (
@@ -384,38 +391,42 @@ function Processing({ energy }: { energy: Energy | null }) {
             <span style={{ fontSize: "0.7rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: 4, background: "var(--c-badge-bg)", color: "var(--c-badge-color)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
               {item.kind === "inbox" ? "Inbox" : TYPE_LABEL[item.type ?? ""] ?? item.type}
             </span>
-            {item.threat_level && <ThreatChip level={item.threat_level} />}
-            {item.kind === "review" && item.days_overdue !== undefined && (
-              <span style={{ fontSize: "0.75rem", color: item.days_overdue > 14 ? "var(--c-chip-danger-text)" : "var(--c-chip-warn-text)" }}>
-                {item.days_overdue}d overdue
-              </span>
-            )}
           </div>
 
           {/* title / content */}
           {item.kind === "inbox" ? (
             <div style={{ fontSize: "0.9rem", color: "var(--c-text-primary)", marginBottom: "0.5rem" }}>
-              <Markdown remarkPlugins={[remarkGfm]}>{item.content ?? ""}</Markdown>
+              <Markdown remarkPlugins={[remarkGfm]}>{item.text ?? ""}</Markdown>
             </div>
           ) : (
-            <div style={{ fontWeight: 700, fontSize: "1rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>
-              {item.title}
-            </div>
+            <>
+              <div style={{ fontWeight: 700, fontSize: "1rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>
+                {item.title}
+              </div>
+              {item.text && (
+                <div style={{ fontSize: "0.875rem", color: "var(--c-text-secondary)", marginBottom: "0.4rem" }}>{item.text}</div>
+              )}
+            </>
           )}
 
-          {item.description && (
-            <div style={{ fontSize: "0.875rem", color: "var(--c-text-secondary)", marginBottom: "0.4rem" }}>{item.description}</div>
-          )}
-          {item.notes && (
-            <div style={{ fontSize: "0.85rem", color: "var(--c-text-muted)", fontStyle: "italic", marginBottom: "0.4rem" }}>Notes: {item.notes}</div>
-          )}
-          {item.user_review_notes && (
+          {item.user_review_text && (
             <div style={{ fontSize: "0.85rem", color: "var(--c-review-note-color)", background: "var(--c-review-note-bg)", padding: "0.3rem 0.5rem", borderRadius: 4, marginBottom: "0.4rem" }}>
-              Review note: {item.user_review_notes}
+              Review note: {item.user_review_text}
             </div>
           )}
-          {item.next_user_review && (
-            <div style={{ fontSize: "0.75rem", color: "var(--c-text-dim)", marginBottom: "0.5rem" }}>Scheduled: {item.next_user_review}</div>
+          {item.last_user_review && (
+            <div style={{ fontSize: "0.75rem", color: "var(--c-text-dim)", marginBottom: "0.5rem" }}>Last reviewed: {item.last_user_review.split(" ")[0]}</div>
+          )}
+
+          {item.gm_notes && item.gm_notes.length > 0 && (
+            <div style={{ marginBottom: "0.5rem" }}>
+              <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--c-text-muted)", marginBottom: "0.25rem" }}>GM NOTES</div>
+              {item.gm_notes.map(n => (
+                <div key={n.id} style={{ fontSize: "0.85rem", color: "var(--c-text-secondary)", paddingLeft: "0.5rem", marginBottom: "0.15rem" }}>
+                  • <strong>{n.title}</strong>{n.text ? `: ${n.text}` : ""} {n.trigger_date && <span style={{ color: "var(--c-text-dim)" }}>(due {n.trigger_date})</span>}
+                </div>
+              ))}
+            </div>
           )}
 
           {item.tasks && item.tasks.length > 0 && (
@@ -445,10 +456,7 @@ function Processing({ energy }: { energy: Energy | null }) {
             {item.kind === "inbox" ? (
               <>
                 <button onClick={() => advance("processed")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#0070f3", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark processed</button>
-                <button onClick={() => advance("discard")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Discard</button>
-                {item.threat_level !== "low" && (
-                  <button onClick={() => advance("defer_threat")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Defer to low</button>
-                )}
+                <button onClick={() => advance("deferred")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Defer</button>
               </>
             ) : (
               <>
@@ -480,7 +488,7 @@ function InboxDrop() {
     await fetch("/inbox", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ text: content }),
     });
     setContent("");
     setStatus("saved");
@@ -601,16 +609,26 @@ function Dashboard({ energy }: { energy: Energy | null }) {
 
 // ---- Quests ----------------------------------------------------------------
 
+type QuestStatusFilter = "tracked" | "active" | "available";
+
+const QUEST_STATUS_FILTERS: { id: QuestStatusFilter; label: string }[] = [
+  { id: "tracked", label: "Tracked" },
+  { id: "active", label: "Active" },
+  { id: "available", label: "Available" },
+];
+
 function Quests({ energy }: { energy: Energy | null }) {
   const [questData, setQuestData] = useState<QuestOverviewData | null>(null);
+  const [statusFilter, setStatusFilter] = useState<QuestStatusFilter>("tracked");
 
   async function load() {
-    const params = energy ? `?energy=${energy}` : "";
-    const data = await fetch(`/quests${params}`).then(r => r.json());
+    const params = new URLSearchParams({ status: statusFilter });
+    if (energy) params.set("energy", energy);
+    const data = await fetch(`/quests?${params}`).then(r => r.json());
     setQuestData(data);
   }
 
-  useEffect(() => { load(); }, [energy]);
+  useEffect(() => { load(); }, [energy, statusFilter]);
 
   function getContext() {
     if (!questData) return "";
@@ -638,11 +656,97 @@ function Quests({ energy }: { energy: Energy | null }) {
 
   return (
     <div>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "0.75rem" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.75rem" }}>
+        <div style={{ display: "flex", gap: "0.25rem" }}>
+          {QUEST_STATUS_FILTERS.map(f => (
+            <button
+              key={f.id}
+              onClick={() => setStatusFilter(f.id)}
+              style={{
+                padding: "0.25rem 0.6rem",
+                fontSize: "0.8rem",
+                background: statusFilter === f.id ? "#0070f3" : "var(--c-btn-inactive-bg)",
+                color: statusFilter === f.id ? "white" : "var(--c-btn-inactive-text)",
+                border: "none",
+                borderRadius: 4,
+                cursor: "pointer",
+              }}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
         <button onClick={load} style={{ fontSize: "0.8rem", padding: "0.2rem 0.6rem" }}>Refresh</button>
       </div>
       <QuestOverview data={questData} />
       <AiChat mode="quests" energy={energy} getContext={getContext} onRefresh={load} />
+    </div>
+  );
+}
+
+// ---- AI Calls ---------------------------------------------------------------
+
+interface AICallData {
+  id: string;
+  title: string;
+  created_at: string;
+  request_tokens: number;
+  response_tokens: number;
+  total_tokens: number;
+  messages: string;
+}
+
+function AICalls() {
+  const [calls, setCalls] = useState<AICallData[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const data = await fetch("/ai-calls").then(r => r.json());
+      setCalls(data);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "0.75rem" }}>
+        <button onClick={load} style={{ fontSize: "0.8rem", padding: "0.2rem 0.6rem" }}>
+          {loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {calls.length === 0 ? (
+        <div style={{ color: "var(--c-text-muted)", fontSize: "0.9rem" }}>No AI calls logged yet.</div>
+      ) : (
+        <div style={{ display: "grid", gap: "0.5rem" }}>
+          {calls.map(c => (
+            <div key={c.id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "0.75rem", background: "var(--c-bg-card)" }}>
+              <div
+                onClick={() => setExpanded(prev => prev === c.id ? null : c.id)}
+                style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", cursor: "pointer", flexWrap: "wrap" }}
+              >
+                <div>
+                  <span style={{ fontWeight: 700, color: "var(--c-text-primary)" }}>{c.title}</span>
+                  <span style={{ marginLeft: "0.5rem", fontSize: "0.8rem", color: "var(--c-text-dim)" }}>{new Date(c.created_at).toLocaleString()}</span>
+                </div>
+                <span style={{ fontSize: "0.8rem", color: "var(--c-text-muted)" }}>
+                  {c.total_tokens} tokens ({c.request_tokens} in / {c.response_tokens} out)
+                </span>
+              </div>
+              {expanded === c.id && (
+                <pre style={{ marginTop: "0.75rem", padding: "0.5rem", fontSize: "0.75rem", overflow: "auto", maxHeight: 400, background: "var(--c-bg-subtle)", border: "1px solid var(--c-border)", borderRadius: 4 }}>
+                  {JSON.stringify(JSON.parse(c.messages), null, 2)}
+                </pre>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -718,6 +822,9 @@ export default function App() {
       </div>
       <div style={{ display: mode === "quests" ? "block" : "none" }}>
         <Quests energy={energy} />
+      </div>
+      <div style={{ display: mode === "ai_calls" ? "block" : "none" }}>
+        <AICalls />
       </div>
     </div>
   );
