@@ -9,9 +9,10 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 logger = logging.getLogger("huginn")
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.anthropic import AnthropicModelSettings
@@ -22,6 +23,7 @@ CACHE_SETTINGS = AnthropicModelSettings(
     anthropic_cache_instructions="1h",
 )
 
+from backup import SchemaVersionError, export_data as build_export_data, import_data as apply_import_data
 from cache import response_cache
 from database import create_tables
 from models import (
@@ -833,6 +835,44 @@ async def trigger_ai_review() -> dict:
 async def list_ai_calls(limit: int = 50) -> list[dict]:
     calls = sorted(AICallAccess.list(), key=lambda c: c.created_at, reverse=True)
     return [c.model_dump(mode="json") for c in calls[:limit]]
+
+
+# --- Import / export ---
+
+@app.get("/export")
+async def export_data() -> Response:
+    filename = f"muninn-export-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    return Response(
+        content=json.dumps(build_export_data(), indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/import")
+async def import_data(file: UploadFile = File(...)) -> dict:
+    try:
+        data = json.loads(await file.read())
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid JSON file")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Invalid export file format")
+    try:
+        counts = apply_import_data(data)
+    except SchemaVersionError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid export data: {e}")
+    response_cache.invalidate()
+    return {"ok": True, "counts": counts}
+
+
+@app.get("/import")
+async def import_page() -> FileResponse:
+    for path in ("frontend/dist/import.html", "frontend/public/import.html"):
+        if os.path.exists(path):
+            return FileResponse(path)
+    raise HTTPException(status_code=404)
 
 
 # Serve frontend static files — must be mounted last, after all API routes.

@@ -1,6 +1,7 @@
 services:
   app:
     build: .
+    image: ghcr.io/sikamber/huginnandmuninn:latest
     env_file: .env
     volumes:
       - app_data:/data

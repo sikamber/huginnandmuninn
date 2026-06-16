@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Muninn — Import / Export</title>
+    <style>
+      :root {
+        --c-text-primary: #111827;
+        --c-text-secondary: #374151;
+        --c-text-muted: #6b7280;
+        --c-bg-card: #ffffff;
+        --c-bg-subtle: #f8fafc;
+        --c-border: #e5e7eb;
+        --c-input-border: #d1d5db;
+        --c-input-bg: #ffffff;
+        --c-warn-bg: #fef3c7;
+        --c-warn-text: #92400e;
+        --c-warn-border: #fcd34d;
+        --c-success-bg: #dcfce7;
+        --c-success-text: #166534;
+        --c-success-border: #86efac;
+        --c-error-bg: #fee2e2;
+        --c-error-text: #991b1b;
+        --c-error-border: #fca5a5;
+        color-scheme: light dark;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --c-text-primary: #f3f4f6;
+          --c-text-secondary: #d1d5db;
+          --c-text-muted: #9ca3af;
+          --c-bg-card: #1f2128;
+          --c-bg-subtle: #191c25;
+          --c-border: #374151;
+          --c-input-border: #4b5563;
+          --c-input-bg: #1f2128;
+          --c-warn-bg: #451a03;
+          --c-warn-text: #fcd34d;
+          --c-warn-border: #78350f;
+          --c-success-bg: #052e16;
+          --c-success-text: #86efac;
+          --c-success-border: #14532d;
+          --c-error-bg: #450a0a;
+          --c-error-text: #fca5a5;
+          --c-error-border: #7f1d1d;
+        }
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, "Segoe UI", Roboto, sans-serif;
+        background: var(--c-bg-subtle);
+        color: var(--c-text-primary);
+      }
+      .page {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 1.5rem 1rem 3rem;
+      }
+      h1 {
+        font-size: 1.4rem;
+        margin: 1rem 0 1.5rem;
+      }
+      section {
+        background: var(--c-bg-card);
+        border: 1px solid var(--c-border);
+        border-radius: 8px;
+        padding: 1rem 1.25rem;
+        margin-bottom: 1.25rem;
+      }
+      h2 {
+        font-size: 1.05rem;
+        margin: 0 0 0.5rem;
+      }
+      p {
+        font-size: 0.9rem;
+        color: var(--c-text-secondary);
+        line-height: 1.5;
+        margin: 0 0 0.75rem;
+      }
+      .button {
+        display: inline-block;
+        padding: 0.5rem 1rem;
+        font-size: 0.9rem;
+        border-radius: 6px;
+        border: none;
+        background: #0070f3;
+        color: white;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      .warning {
+        background: var(--c-warn-bg);
+        color: var(--c-warn-text);
+        border: 1px solid var(--c-warn-border);
+        border-radius: 6px;
+        padding: 0.6rem 0.75rem;
+        font-size: 0.85rem;
+        margin-bottom: 0.75rem;
+      }
+      input[type="file"] {
+        display: block;
+        margin-bottom: 0.75rem;
+        font-size: 0.85rem;
+        color: var(--c-text-secondary);
+      }
+      #status {
+        margin-top: 0.75rem;
+        font-size: 0.85rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: 6px;
+        display: none;
+      }
+      #status.success {
+        display: block;
+        background: var(--c-success-bg);
+        color: var(--c-success-text);
+        border: 1px solid var(--c-success-border);
+      }
+      #status.error {
+        display: block;
+        background: var(--c-error-bg);
+        color: var(--c-error-text);
+        border: 1px solid var(--c-error-border);
+      }
+      #status.pending {
+        display: block;
+        background: var(--c-bg-subtle);
+        color: var(--c-text-muted);
+        border: 1px solid var(--c-border);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <h1>Muninn — Import / Export</h1>
+
+      <section>
+        <h2>Export</h2>
+        <p>
+          Download a JSON snapshot of all quest lines, quests, tasks, inbox
+          items, GM notes, and subjects.
+        </p>
+        <a class="button" href="/export">Download export</a>
+      </section>
+
+      <section>
+        <h2>Import</h2>
+        <div class="warning">
+          Uploading a file <strong>replaces all current data</strong> with
+          the contents of that file. This cannot be undone — download a
+          fresh export first if you want to keep the current data.
+        </div>
+        <form id="import-form">
+          <input type="file" id="import-file" accept="application/json" required />
+          <button class="button" type="submit">Replace data</button>
+        </form>
+        <div id="status"></div>
+      </section>
+    </div>
+
+    <script>
+      const form = document.getElementById("import-form");
+      const status = document.getElementById("status");
+      const submitButton = form.querySelector("button");
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const file = document.getElementById("import-file").files[0];
+        if (!file) return;
+
+        if (
+          !confirm(
+            "This will permanently replace all current data with the contents of this file. Continue?"
+          )
+        ) {
+          return;
+        }
+
+        submitButton.disabled = true;
+        status.className = "pending";
+        status.textContent = "Importing…";
+
+        const formData = new FormData();
+        formData.append("file", file);
+
+        try {
+          const res = await fetch("/import", { method: "POST", body: formData });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Import failed");
+          const summary = Object.entries(data.counts)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(", ");
+          status.className = "success";
+          status.textContent = `Import complete — ${summary}`;
+          form.reset();
+        } catch (err) {
+          status.className = "error";
+          status.textContent = `Error: ${err.message}`;
+        } finally {
+          submitButton.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

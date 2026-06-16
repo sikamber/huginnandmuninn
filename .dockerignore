@@ -9,3 +9,9 @@ debug.log
 frontend/node_modules
 frontend/dist
 README.md
+Dockerfile
+.dockerignore
+docker-compose.yml
+Caddyfile
+.claude
+todo.md
