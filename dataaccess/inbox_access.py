@@ -13,11 +13,13 @@ def inbox_sort(inbox_item: InboxItemFields) -> tuple:
 
 
 class InboxAccess(ItemAccess[InboxItem, InboxItemFields]):
-    store_model = InboxItem
+    db_model = InboxItem
     fields_model = InboxItemFields
 
     @classmethod
     def list_unprocessed(cls) -> list[InboxItem]:
+        """Return unprocessed inbox items, starting with the critical ones and ending with
+        the deferred ones"""
         items = cls.list(col(InboxItem.status).in_(["unprocessed", "deferred"]))
         items.sort(key=inbox_sort)
         return items

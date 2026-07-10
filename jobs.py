@@ -30,7 +30,7 @@ async def run_nightly_review(agent) -> str:
     today = date.today()
 
     # 1) Done-but-unevaluated tasks: find ones with a "mark_done" GM note
-    unevaluated = TaskAccess.list_unevaluated()
+    unevaluated = TaskAccess.list(status="unevaluated")
     notes_by_task: dict[str, list[GMNote]] = {}
     if unevaluated:
         for note in GMNoteAccess.list(
@@ -43,7 +43,9 @@ async def run_nightly_review(agent) -> str:
     # 2) Unfinished tasks with a time-triggered GM note that is due
     unfinished = TaskAccess.list_active()
     unfinished_by_id = {t.id: t for t in unfinished}
-    due_notes = [n for n in GMNoteAccess.list_time_triggered() if n.target_id in unfinished_by_id]
+    due_notes = [
+        n for n in GMNoteAccess.list_time_triggered() if n.target_id in unfinished_by_id
+    ]
 
     # 3) AI step — only if there's anything to act on
     if tasks_with_notes or due_notes:
@@ -100,24 +102,27 @@ async def run_nightly_review(agent) -> str:
 
     # 5) Ensure every unfinished task has an active "regularcheckin" GM note
     have_checkin = {
-        n.target_id for n in GMNoteAccess.list(col(GMNote.note_type) == "regularcheckin")
+        n.target_id
+        for n in GMNoteAccess.list(col(GMNote.note_type) == "regularcheckin")
     }
     for task in unfinished:
         if task.id not in have_checkin:
-            GMNoteAccess.create(GMNoteFields(
-                target_id=task.id,
-                title="Regular check-in",
-                text=(
-                    "If it's been a while since the user last reviewed this task "
-                    "(see last_user_review), flag it for user review with a short "
-                    "user_review_text, then move this note's trigger_date forward by "
-                    "~2 weeks using update_gm_note. Otherwise just push trigger_date "
-                    "forward without flagging."
-                ),
-                trigger_type="time",
-                note_type="regularcheckin",
-                trigger_date=today + timedelta(days=REGULAR_CHECKIN_DAYS),
-            ))
+            GMNoteAccess.create(
+                GMNoteFields(
+                    target_id=task.id,
+                    title="Regular check-in",
+                    text=(
+                        "If it's been a while since the user last reviewed this task "
+                        "(see last_user_review), flag it for user review with a short "
+                        "user_review_text, then move this note's trigger_date forward by "
+                        "~2 weeks using update_gm_note. Otherwise just push trigger_date "
+                        "forward without flagging."
+                    ),
+                    trigger_type="time",
+                    note_type="regularcheckin",
+                    trigger_date=today + timedelta(days=REGULAR_CHECKIN_DAYS),
+                )
+            )
 
     # 6) Post report to inbox
     InboxAccess.create(InboxItemFields(text=f"# AI Review — {today}\n\n{report}"))

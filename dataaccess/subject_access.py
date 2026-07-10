@@ -7,7 +7,7 @@ from database import engine
 
 
 class SubjectAccess(ItemAccess[Subject, SubjectFields]):
-    store_model = Subject
+    db_model = Subject
     fields_model = SubjectFields
 
     @classmethod

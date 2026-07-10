@@ -12,6 +12,7 @@ export default defineConfig({
       "/dashboard": "http://localhost:8000",
       "/tasks": "http://localhost:8000",
       "/review": "http://localhost:8000",
+      "/log-entries": "http://localhost:8000",
     },
   },
 })

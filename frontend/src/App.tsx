@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-type Mode = "inbox" | "processing" | "quests" | "dashboard" | "ai_calls";
+type Mode = "inbox" | "review" | "quests" | "dashboard" | "ai_calls";
 type Energy = "low" | "medium" | "high";
 
 interface TaskData {
@@ -54,24 +54,33 @@ interface GMNote {
   trigger_date?: string | null;
 }
 
-interface ReviewItem {
-  kind: "inbox" | "review";
+interface InboxItem {
   id: string;
-  type?: "task" | "quest" | "quest_line";
-  title?: string;
+  text: string;
+  status: string;
+}
+
+interface InboxState {
+  item: InboxItem | null;
+  count: number;
+}
+
+interface ReviewItem {
+  id: string;
+  type: "task" | "quest" | "quest_line";
+  title: string;
   text?: string;
-  status?: string;
+  status: string;
   user_review_text?: string;
-  last_user_review?: string;
-  gm_notes?: GMNote[];
+  last_user_review: string;
+  gm_notes: GMNote[];
   tasks?: ReviewSubItem[];
   quests?: ReviewSubItem[];
 }
 
 interface ReviewState {
   item: ReviewItem | null;
-  inbox_count: number;
-  review_count: number;
+  count: number;
 }
 
 interface AiMessage {
@@ -81,8 +90,8 @@ interface AiMessage {
 }
 
 const MODES: { id: Mode; label: string }[] = [
-  { id: "inbox", label: "Inbox Drop" },
-  { id: "processing", label: "Processing" },
+  { id: "inbox", label: "Inbox" },
+  { id: "review", label: "Review" },
   { id: "quests", label: "Quests" },
   { id: "dashboard", label: "Dashboard" },
   { id: "ai_calls", label: "AI Calls" },
@@ -324,16 +333,107 @@ function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
   );
 }
 
-// ---- Processing ------------------------------------------------------------
+// ---- Inbox -----------------------------------------------------------------
+
+function InboxPage() {
+  const [content, setContent] = useState("");
+  const [dropStatus, setDropStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [state, setState] = useState<InboxState | null>(null);
+  const [acting, setActing] = useState(false);
+
+  async function load() {
+    const data = await fetch("/inbox/next").then(r => r.json());
+    setState(data);
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function drop() {
+    if (!content.trim() || dropStatus === "saving") return;
+    setDropStatus("saving");
+    await fetch("/inbox", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: content }),
+    });
+    setContent("");
+    setDropStatus("saved");
+    setTimeout(() => setDropStatus("idle"), 2000);
+    load();
+  }
+
+  async function advance(action: "processed" | "deferred") {
+    if (!state?.item || acting) return;
+    setActing(true);
+    const data = await fetch("/inbox/advance", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item_id: state.item.id, action }),
+    }).then(r => r.json());
+    setState(data);
+    setActing(false);
+  }
+
+  const item = state?.item ?? null;
+  const count = state?.count ?? 0;
+
+  function getContext() {
+    if (!item) return "";
+    return `[Processing inbox item: "${item.text}"]\n`;
+  }
+
+  return (
+    <div>
+      <textarea
+        style={{ width: "100%", height: 120, fontSize: "1rem", padding: "0.5rem", boxSizing: "border-box", background: "var(--c-input-bg)", color: "var(--c-text-primary)", border: "1px solid var(--c-input-border)", borderRadius: 4 }}
+        value={content}
+        onChange={(e) => setContent(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && e.ctrlKey && drop()}
+        placeholder="What's on your mind? No AI, just capture."
+        autoFocus
+      />
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem", marginBottom: "1.5rem" }}>
+        <span style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>Ctrl+Enter to drop</span>
+        <button onClick={drop} disabled={dropStatus === "saving"}>
+          {dropStatus === "saved" ? "Dropped" : dropStatus === "saving" ? "..." : "Drop"}
+        </button>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1rem", padding: "0.6rem 0.9rem", background: "var(--c-bg-subtle)", border: "1px solid var(--c-border)", borderRadius: 8, fontSize: "0.85rem", color: "var(--c-text-muted)" }}>
+        <span><strong style={{ color: count > 0 ? "var(--c-text-primary)" : undefined }}>{count}</strong> to process</span>
+        <button onClick={load} style={{ marginLeft: "auto", fontSize: "0.8rem", padding: "0.1rem 0.5rem", cursor: "pointer" }}>↺ Refresh</button>
+      </div>
+
+      {!state ? (
+        <div style={{ color: "var(--c-text-dim)" }}>Loading…</div>
+      ) : !item ? (
+        <div style={{ color: "var(--c-text-muted)", fontSize: "0.9rem", padding: "1.5rem 0" }}>Inbox clear.</div>
+      ) : (
+        <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", marginBottom: "0.25rem", background: "var(--c-bg-card)" }}>
+          <div style={{ fontSize: "0.9rem", color: "var(--c-text-primary)", marginBottom: "0.75rem" }}>
+            <Markdown remarkPlugins={[remarkGfm]}>{item.text}</Markdown>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button onClick={() => advance("processed")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#0070f3", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark processed</button>
+            <button onClick={() => advance("deferred")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Defer</button>
+          </div>
+        </div>
+      )}
+
+      <AiChat key={item?.id ?? "empty"} mode="inbox" energy={null} getContext={getContext} />
+    </div>
+  );
+}
+
+// ---- Review ----------------------------------------------------------------
 
 const TYPE_LABEL: Record<string, string> = {
   task: "Task",
   quest: "Quest",
   quest_line: "Quest Line",
-  inbox: "Inbox",
 };
 
-function Processing({ energy }: { energy: Energy | null }) {
+function ReviewPage({ energy }: { energy: Energy | null }) {
   const [state, setState] = useState<ReviewState | null>(null);
   const [acting, setActing] = useState(false);
 
@@ -344,14 +444,14 @@ function Processing({ energy }: { energy: Energy | null }) {
 
   useEffect(() => { load(); }, []);
 
-  async function advance(action: string) {
+  async function advance(action: "mark" | "defer" | "done") {
     if (!state?.item || acting) return;
     setActing(true);
-    const { kind, id, type } = state.item;
+    const { id, type } = state.item;
     const data = await fetch("/review/advance", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind, item_id: id, item_type: type ?? null, action }),
+      body: JSON.stringify({ item_id: id, item_type: type, action }),
     }).then(r => r.json());
     setState(data);
     setActing(false);
@@ -359,54 +459,36 @@ function Processing({ energy }: { energy: Energy | null }) {
 
   if (!state) return <div style={{ color: "var(--c-text-dim)" }}>Loading…</div>;
 
-  const { item, inbox_count, review_count } = state;
+  const { item, count } = state;
 
   function getContext() {
     if (!item) return "";
-    if (item.kind === "inbox") {
-      return `[Processing inbox item: "${item.text}"]\n`;
-    }
-    const notes = (item.gm_notes ?? [])
+    const notes = item.gm_notes
       .map(n => `- ${n.title}${n.text ? `: ${n.text}` : ""}${n.trigger_date ? ` (due ${n.trigger_date})` : ""}`)
       .join("\n");
-    return `[Processing ${TYPE_LABEL[item.type ?? ""] ?? item.type}: "${item.title}". Status: ${item.status}. Text: ${item.text || "none"}. Review note: ${item.user_review_text ?? "none"}.${notes ? `\nGM notes:\n${notes}` : ""}]\n`;
+    return `[Reviewing ${TYPE_LABEL[item.type]}: "${item.title}". Status: ${item.status}. Text: ${item.text || "none"}. Review note: ${item.user_review_text ?? "none"}.${notes ? `\nGM notes:\n${notes}` : ""}]\n`;
   }
 
   return (
     <div>
-      {/* counters */}
       <div style={{ display: "flex", gap: "1rem", marginBottom: "1rem", padding: "0.6rem 0.9rem", background: "var(--c-bg-subtle)", border: "1px solid var(--c-border)", borderRadius: 8, fontSize: "0.85rem", color: "var(--c-text-muted)" }}>
-        <span><strong style={{ color: inbox_count > 0 ? "var(--c-text-primary)" : undefined }}>{inbox_count}</strong> inbox</span>
-        <span><strong style={{ color: review_count > 0 ? "var(--c-text-primary)" : undefined }}>{review_count}</strong> review</span>
+        <span><strong style={{ color: count > 0 ? "var(--c-text-primary)" : undefined }}>{count}</strong> to review</span>
         <button onClick={load} style={{ marginLeft: "auto", fontSize: "0.8rem", padding: "0.1rem 0.5rem", cursor: "pointer" }}>↺ Refresh</button>
       </div>
 
-      {/* item card */}
       {!item ? (
-        <div style={{ color: "var(--c-text-muted)", fontSize: "0.9rem", padding: "1.5rem 0" }}>All caught up — nothing needs attention.</div>
+        <div style={{ color: "var(--c-text-muted)", fontSize: "0.9rem", padding: "1.5rem 0" }}>All caught up — nothing needs review.</div>
       ) : (
         <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", marginBottom: "0.25rem", background: "var(--c-bg-card)" }}>
-          {/* header */}
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", marginBottom: "0.75rem", flexWrap: "wrap" }}>
             <span style={{ fontSize: "0.7rem", fontWeight: 700, padding: "0.15rem 0.5rem", borderRadius: 4, background: "var(--c-badge-bg)", color: "var(--c-badge-color)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-              {item.kind === "inbox" ? "Inbox" : TYPE_LABEL[item.type ?? ""] ?? item.type}
+              {TYPE_LABEL[item.type]}
             </span>
           </div>
 
-          {/* title / content */}
-          {item.kind === "inbox" ? (
-            <div style={{ fontSize: "0.9rem", color: "var(--c-text-primary)", marginBottom: "0.5rem" }}>
-              <Markdown remarkPlugins={[remarkGfm]}>{item.text ?? ""}</Markdown>
-            </div>
-          ) : (
-            <>
-              <div style={{ fontWeight: 700, fontSize: "1rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>
-                {item.title}
-              </div>
-              {item.text && (
-                <div style={{ fontSize: "0.875rem", color: "var(--c-text-secondary)", marginBottom: "0.4rem" }}>{item.text}</div>
-              )}
-            </>
+          <div style={{ fontWeight: 700, fontSize: "1rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>{item.title}</div>
+          {item.text && (
+            <div style={{ fontSize: "0.875rem", color: "var(--c-text-secondary)", marginBottom: "0.4rem" }}>{item.text}</div>
           )}
 
           {item.user_review_text && (
@@ -414,11 +496,11 @@ function Processing({ energy }: { energy: Energy | null }) {
               Review note: {item.user_review_text}
             </div>
           )}
-          {item.last_user_review && (
-            <div style={{ fontSize: "0.75rem", color: "var(--c-text-dim)", marginBottom: "0.5rem" }}>Last reviewed: {item.last_user_review.split(" ")[0]}</div>
-          )}
+          <div style={{ fontSize: "0.75rem", color: "var(--c-text-dim)", marginBottom: "0.5rem" }}>
+            Last reviewed: {item.last_user_review.split(" ")[0]}
+          </div>
 
-          {item.gm_notes && item.gm_notes.length > 0 && (
+          {item.gm_notes.length > 0 && (
             <div style={{ marginBottom: "0.5rem" }}>
               <div style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--c-text-muted)", marginBottom: "0.25rem" }}>GM NOTES</div>
               {item.gm_notes.map(n => (
@@ -451,66 +533,17 @@ function Processing({ energy }: { energy: Energy | null }) {
             </div>
           )}
 
-          {/* actions */}
           <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem", flexWrap: "wrap" }}>
-            {item.kind === "inbox" ? (
-              <>
-                <button onClick={() => advance("processed")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#0070f3", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark processed</button>
-                <button onClick={() => advance("deferred")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Defer</button>
-              </>
-            ) : (
-              <>
-                <button onClick={() => advance("mark")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#0070f3", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark reviewed</button>
-                <button onClick={() => advance("defer")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Defer 7d</button>
-                {item.type === "task" && (
-                  <button onClick={() => advance("done")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#10b981", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark done</button>
-                )}
-              </>
+            <button onClick={() => advance("mark")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#0070f3", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark reviewed</button>
+            <button onClick={() => advance("defer")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Defer 7d</button>
+            {item.type === "task" && (
+              <button onClick={() => advance("done")} disabled={acting} style={{ padding: "0.3rem 0.75rem", background: "#10b981", color: "white", border: "none", borderRadius: 5, cursor: "pointer", fontSize: "0.85rem" }}>Mark done</button>
             )}
           </div>
         </div>
       )}
 
-      <AiChat key={item?.id ?? "empty"} mode="processing" energy={energy} getContext={getContext} onRefresh={load} />
-    </div>
-  );
-}
-
-// ---- Inbox Drop ------------------------------------------------------------
-
-function InboxDrop() {
-  const [content, setContent] = useState("");
-  const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
-
-  async function drop() {
-    if (!content.trim() || status === "saving") return;
-    setStatus("saving");
-    await fetch("/inbox", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: content }),
-    });
-    setContent("");
-    setStatus("saved");
-    setTimeout(() => setStatus("idle"), 2000);
-  }
-
-  return (
-    <div>
-      <textarea
-        style={{ width: "100%", height: 140, fontSize: "1rem", padding: "0.5rem", boxSizing: "border-box", background: "var(--c-input-bg)", color: "var(--c-text-primary)", border: "1px solid var(--c-input-border)", borderRadius: 4 }}
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && e.ctrlKey && drop()}
-        placeholder="What's on your mind? No AI, just capture."
-        autoFocus
-      />
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "0.5rem" }}>
-        <span style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>Ctrl+Enter to drop</span>
-        <button onClick={drop} disabled={status === "saving"}>
-          {status === "saved" ? "Dropped" : status === "saving" ? "..." : "Drop"}
-        </button>
-      </div>
+      <AiChat key={item?.id ?? "empty"} mode="review" energy={energy} getContext={getContext} onRefresh={load} />
     </div>
   );
 }
@@ -684,7 +717,7 @@ function Quests({ energy }: { energy: Energy | null }) {
   );
 }
 
-// ---- AI Calls ---------------------------------------------------------------
+// ---- Activity Log -----------------------------------------------------------
 
 interface AICallData {
   id: string;
@@ -696,16 +729,35 @@ interface AICallData {
   messages: string;
 }
 
+interface LogEntryData {
+  id: string;
+  title: string;
+  text: string;
+  created_at: string;
+}
+
+type ActivityItem =
+  | { kind: "ai_call"; data: AICallData }
+  | { kind: "log_entry"; data: LogEntryData };
+
 function AICalls() {
-  const [calls, setCalls] = useState<AICallData[]>([]);
+  const [items, setItems] = useState<ActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
     try {
-      const data = await fetch("/ai-calls").then(r => r.json());
-      setCalls(data);
+      const [calls, entries] = await Promise.all([
+        fetch("/ai-calls").then(r => r.json()),
+        fetch("/log-entries").then(r => r.json()),
+      ]);
+      const merged: ActivityItem[] = [
+        ...calls.map((d: AICallData) => ({ kind: "ai_call" as const, data: d })),
+        ...entries.map((d: LogEntryData) => ({ kind: "log_entry" as const, data: d })),
+      ];
+      merged.sort((a, b) => b.data.created_at.localeCompare(a.data.created_at));
+      setItems(merged);
     } finally {
       setLoading(false);
     }
@@ -720,41 +772,102 @@ function AICalls() {
           {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
-      {calls.length === 0 ? (
-        <div style={{ color: "var(--c-text-muted)", fontSize: "0.9rem" }}>No AI calls logged yet.</div>
+      {items.length === 0 ? (
+        <div style={{ color: "var(--c-text-muted)", fontSize: "0.9rem" }}>No activity yet.</div>
       ) : (
         <div style={{ display: "grid", gap: "0.5rem" }}>
-          {calls.map(c => (
-            <div key={c.id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "0.75rem", background: "var(--c-bg-card)" }}>
-              <div
-                onClick={() => setExpanded(prev => prev === c.id ? null : c.id)}
-                style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", cursor: "pointer", flexWrap: "wrap" }}
-              >
-                <div>
-                  <span style={{ fontWeight: 700, color: "var(--c-text-primary)" }}>{c.title}</span>
-                  <span style={{ marginLeft: "0.5rem", fontSize: "0.8rem", color: "var(--c-text-dim)" }}>{new Date(c.created_at).toLocaleString()}</span>
+          {items.map(item => {
+            const id = item.data.id;
+            const isExpanded = expanded === id;
+
+            if (item.kind === "log_entry") {
+              const e = item.data;
+              return (
+                <div key={id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "0.75rem", background: "var(--c-bg-card)" }}>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <span style={{ fontSize: "0.65rem", fontWeight: 700, padding: "0.1rem 0.4rem", borderRadius: 3, background: "var(--c-bg-subtle)", color: "var(--c-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>log</span>
+                    <span style={{ fontWeight: 600, color: "var(--c-text-primary)" }}>{e.title}</span>
+                    <span style={{ fontSize: "0.8rem", color: "var(--c-text-dim)" }}>{new Date(e.created_at).toLocaleString()}</span>
+                  </div>
+                  {e.text && (
+                    <div style={{ marginTop: "0.4rem", fontSize: "0.85rem", color: "var(--c-text-secondary)", whiteSpace: "pre-wrap" }}>{e.text}</div>
+                  )}
                 </div>
-                <span style={{ fontSize: "0.8rem", color: "var(--c-text-muted)" }}>
-                  {c.total_tokens} tokens ({c.request_tokens} in / {c.response_tokens} out)
-                </span>
-              </div>
-              {expanded === c.id && (
-                <pre style={{ marginTop: "0.75rem", padding: "0.5rem", fontSize: "0.75rem", overflow: "auto", maxHeight: 400, background: "var(--c-bg-subtle)", border: "1px solid var(--c-border)", borderRadius: 4 }}>
-                  {JSON.stringify(JSON.parse(c.messages), null, 2)}
-                </pre>
-              )}
-            </div>
-          ))}
+              );
+            }
+
+            const c = item.data;
+            return (
+              <div key={id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "0.75rem", background: "var(--c-bg-card)" }}>
+                <div
+                  onClick={() => setExpanded(prev => prev === id ? null : id)}
+                  style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem", cursor: "pointer", flexWrap: "wrap" }}
+                >
+                  <div style={{ display: "flex", alignItems: "baseline", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <span style={{ fontSize: "0.65rem", fontWeight: 700, padding: "0.1rem 0.4rem", borderRadius: 3, background: "var(--c-bg-subtle)", color: "var(--c-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>ai</span>
+                    <span style={{ fontWeight: 700, color: "var(--c-text-primary)" }}>{c.title}</span>
+                    <span style={{ fontSize: "0.8rem", color: "var(--c-text-dim)" }}>{new Date(c.created_at).toLocaleString()}</span>
+                  </div>
+                  <span style={{ fontSize: "0.8rem", color: "var(--c-text-muted)", flexShrink: 0 }}>
+                    {c.total_tokens} tokens ({c.request_tokens} in / {c.response_tokens} out)
+                  </span>
+                </div>
+                {isExpanded && (
+                  <pre style={{ marginTop: "0.75rem", padding: "0.5rem", fontSize: "0.75rem", overflowX: "auto", maxHeight: 400, background: "var(--c-bg-subtle)", border: "1px solid var(--c-border)", borderRadius: 4, whiteSpace: "pre-wrap", wordBreak: "break-all", textAlign: "left" }}>
+                    {JSON.stringify(JSON.parse(c.messages), null, 2)}
+                  </pre>
+                )}</div>
+            );
+          })}
         </div>
       )}
     </div>
   );
 }
 
+// ---- AI Review button ------------------------------------------------------
+
+function AiReviewButton() {
+  const [status, setStatus] = useState<"idle" | "running" | "done" | "error">("idle");
+
+  async function run() {
+    if (status === "running") return;
+    setStatus("running");
+    try {
+      await fetch("/jobs/ai-review", { method: "POST" });
+      setStatus("done");
+      setTimeout(() => setStatus("idle"), 3000);
+    } catch {
+      setStatus("error");
+      setTimeout(() => setStatus("idle"), 3000);
+    }
+  }
+
+  const label = { idle: "AI Review", running: "Running…", done: "Done", error: "Error" }[status];
+
+  return (
+    <button
+      onClick={run}
+      disabled={status === "running"}
+      style={{
+        padding: "0.2rem 0.6rem",
+        fontSize: "0.8rem",
+        borderRadius: 4,
+        cursor: status === "running" ? "default" : "pointer",
+        background: status === "done" ? "#10b981" : status === "error" ? "#ef4444" : "var(--c-bg-muted)",
+        color: status === "done" || status === "error" ? "white" : "var(--c-text-secondary)",
+        border: "1px solid var(--c-border)",
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
 // ---- App shell -------------------------------------------------------------
 
 export default function App() {
-  const [mode, setMode] = useState<Mode>("dashboard");
+  const [mode, setMode] = useState<Mode>("inbox");
   const [energy, setEnergy] = useState<Energy | null>(null);
 
   function toggleEnergy(e: Energy) {
@@ -766,25 +879,29 @@ export default function App() {
       {/* header */}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
         <h1 style={{ margin: 0, fontSize: "1.4rem", color: "var(--c-text-primary)" }}>Muninn</h1>
-        <div style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
-          <span style={{ fontSize: "0.8rem", color: "var(--c-text-muted)", marginRight: "0.25rem" }}>Energy:</span>
-          {ENERGY_LEVELS.map((e) => (
-            <button
-              key={e}
-              onClick={() => toggleEnergy(e)}
-              style={{
-                padding: "0.2rem 0.5rem",
-                fontSize: "0.8rem",
-                background: energy === e ? "#0070f3" : "var(--c-btn-inactive-bg)",
-                color: energy === e ? "white" : "var(--c-btn-inactive-text)",
-                border: "none",
-                borderRadius: 4,
-                cursor: "pointer",
-              }}
-            >
-              {e}
-            </button>
-          ))}
+        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+          <AiReviewButton />
+          <div style={{ width: 1, height: 16, background: "var(--c-border)" }} />
+          <div style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
+            <span style={{ fontSize: "0.8rem", color: "var(--c-text-muted)", marginRight: "0.25rem" }}>Energy:</span>
+            {ENERGY_LEVELS.map((e) => (
+              <button
+                key={e}
+                onClick={() => toggleEnergy(e)}
+                style={{
+                  padding: "0.2rem 0.5rem",
+                  fontSize: "0.8rem",
+                  background: energy === e ? "#0070f3" : "var(--c-btn-inactive-bg)",
+                  color: energy === e ? "white" : "var(--c-btn-inactive-text)",
+                  border: "none",
+                  borderRadius: 4,
+                  cursor: "pointer",
+                }}
+              >
+                {e}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -812,10 +929,10 @@ export default function App() {
       </div>
 
       <div style={{ display: mode === "inbox" ? "block" : "none" }}>
-        <InboxDrop />
+        <InboxPage />
       </div>
-      <div style={{ display: mode === "processing" ? "block" : "none" }}>
-        <Processing energy={energy} />
+      <div style={{ display: mode === "review" ? "block" : "none" }}>
+        <ReviewPage energy={energy} />
       </div>
       <div style={{ display: mode === "dashboard" ? "block" : "none" }}>
         <Dashboard energy={energy} />

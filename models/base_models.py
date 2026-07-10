@@ -4,10 +4,12 @@ from sqlalchemy import String
 from sqlmodel import SQLModel, Field
 
 LevelType = Literal["low", "medium", "high"]
+LEVEL_ORDER: dict[str | None, int] = {"low": 0, "medium": 1, "high": 2, None: 1}
 StatusType = Literal["available", "active", "tracked", "done", "evaluated"]
 
 
 class ItemFields(SQLModel):
+    id: str | None = None
     title: str = ""
     text: str = ""
     created_at: datetime = Field(default_factory=datetime.now)
@@ -27,7 +29,9 @@ class ActionableFields(ItemFields):
         description="How much does this item require attention/how critical would it be to miss",
     )
     energy: LevelType | None = Field(
-        default=None, sa_type=String, description="The energy level/focus required by the item"
+        default=None,
+        sa_type=String,
+        description="The energy level/focus required by the item",
     )
     size: int | None = Field(default=None, description="Fibonacci size")
     defer_until: datetime | None = Field(
@@ -45,3 +49,7 @@ class ActionableFields(ItemFields):
         default_factory=datetime.now,
         description="Timestamp for last time user reviewed item. Initial value is creation date.",
     )
+
+    @property
+    def threat_level_sortable(self) -> int:
+        return LEVEL_ORDER[self.threat_level]

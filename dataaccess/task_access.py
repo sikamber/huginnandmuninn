@@ -1,20 +1,26 @@
 from __future__ import annotations
-from typing import Any
+from typing import Any, Literal
 from datetime import date, datetime
+from sqlalchemy import SQLColumnExpression
 from sqlmodel import col
 
-from models import Task, TaskFields
-from dataaccess import ActionableAccess
+from models import Task, TaskFields, Quest, GMNote
+from dataaccess import ActionableAccess, QuestAccess, GMNoteAccess
 
 
 class TaskAccess(ActionableAccess[Task, TaskFields]):
-    store_model = Task
+    db_model = Task
     fields_model = TaskFields
 
     @classmethod
     def create(cls, item_fields: TaskFields) -> Task:
-        if item_fields.status in ("done", "evaluated") and item_fields.completed_at is None:
-            item_fields = item_fields.model_copy(update={"completed_at": datetime.now()})
+        if (
+            item_fields.status in ("done", "evaluated")
+            and item_fields.completed_at is None
+        ):
+            item_fields = item_fields.model_copy(
+                update={"completed_at": datetime.now()}
+            )
         return super().create(item_fields)
 
     @classmethod
@@ -30,17 +36,67 @@ class TaskAccess(ActionableAccess[Task, TaskFields]):
         ):
             fields["completed_at"] = datetime.now()
 
-    # TODO: Fix all these list methods (or remove them if they only need default filters)
     @classmethod
-    def list_active(cls, include_completed_since: date | None = None) -> list[Task]:
-        if include_completed_since is None:
-            return cls.list(col(Task.completed_at).is_(None))
-        else:
-            return cls.list(
-                (col(Task.completed_at).is_not(None))
-                | (col(Task.completed_at) >= include_completed_since)
-            )
+    def list(
+        cls, *filters: SQLColumnExpression[bool], quest_id: str | None = None, **kwargs
+    ) -> list[db_model]:
+        if quest_id is not None:
+            filters = (*filters, (col(cls.db_model.quest_id) == quest_id))
+        return super().list(*filters, **kwargs)
 
     @classmethod
     def list_unevaluated(cls):
         return cls.list(col(Task.status) == "done")
+
+    @classmethod
+    def list_by_quest(cls, quest_id: str) -> list[Task]:
+        return TaskAccess.list(col(Task.quest_id) == quest_id)
+
+    @classmethod
+    def description(
+        cls,
+        task: Task,
+        scope: Literal["minimal", "standard", "verbose"] = "standard",
+        prefetched_quests_by_id: dict[str, Quest] | None = None,
+        prefetched_gm_notes_by_item_id: dict[str, list[GMNote]] | None = None,
+    ) -> str:
+        if task.quest_id is None:
+            quest = None
+        elif prefetched_quests_by_id is not None:
+            quest = prefetched_quests_by_id.get(task.quest_id)
+        else:
+            quest = QuestAccess.get(task.quest_id)
+
+        lines = [
+            f"{task.id} - {task.title}",
+            f"text: {task.text or 'none'}",
+            f"status: {task.status}",
+            f"threat: {task.threat_level}",
+            f"quest_id/title: {f'{quest.id} - {quest.title}' if quest else 'no quest'}",
+        ]
+        if scope == "minimal":
+            return "\n".join(lines)
+
+        lines.extend(
+            [
+                f"deadline: {task.deadline}",
+                f"size: {task.size}",
+                f"prerequisite_id: {task.prerequisite_id}",
+                f"last user review: {task.last_user_review}",
+                f"context_tags: {task.context_tags}",
+            ]
+        )
+        if scope == "standard":
+            return "\n".join(lines)
+
+        if prefetched_gm_notes_by_item_id is not None:
+            notes = prefetched_gm_notes_by_item_id.get(task.id, [])
+        else:
+            notes = GMNoteAccess.list_notes_for_item(task.id)
+        if notes:
+            lines.append("gm_notes:")
+            for note in notes:
+                for line in GMNoteAccess.description(note).split("\n"):
+                    lines.append(f"  {line}")
+
+        return "\n".join(lines)

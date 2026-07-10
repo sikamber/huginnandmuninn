@@ -4,17 +4,29 @@ import json
 import logging
 import os
 from zoneinfo import ZoneInfo
+from typing import Literal, Any
+
+from models.base_models import LevelType, StatusType
+from models.gm_note import GMNoteTrigger, GMNoteType
+from models.inbox import InboxStatusType
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("huginn")
 
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
+# from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 from pydantic_ai import Agent
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import (
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.anthropic import AnthropicModelSettings
 from sqlmodel import col
 
@@ -23,34 +35,53 @@ CACHE_SETTINGS = AnthropicModelSettings(
     anthropic_cache_instructions="1h",
 )
 
-from backup import SchemaVersionError, export_data as build_export_data, import_data as apply_import_data
+from backup import (
+    SchemaVersionError,
+    export_data as build_export_data,
+    import_data as apply_import_data,
+)
 from cache import response_cache
 from database import create_tables
 from models import (
-    Quest, QuestFields, QuestLine, QuestLineFields,
-    Task, TaskFields, InboxItemFields, GMNote, GMNoteFields, SubjectFields,
+    Quest,
+    QuestFields,
+    QuestLine,
+    QuestLineFields,
+    Task,
+    TaskFields,
+    InboxItemFields,
+    GMNote,
+    GMNoteFields,
+    SubjectFields,
+    LogEntryFields,
 )
 from dataaccess import (
-    TaskAccess, QuestAccess, QuestLineAccess, InboxAccess,
-    GMNoteAccess, SubjectAccess, AICallAccess,
+    TaskAccess,
+    QuestAccess,
+    QuestLineAccess,
+    InboxAccess,
+    GMNoteAccess,
+    SubjectAccess,
+    AICallAccess,
+    LogEntryAccess,
 )
 from jobs import run_nightly_review
-from review import build_review_summary, count_review_items, get_next_review_item
+from review import get_all_review_items, get_next_review_item_formatted
 
-scheduler = AsyncIOScheduler(timezone="Europe/Copenhagen")
+# scheduler = AsyncIOScheduler(timezone="Europe/Copenhagen")
 
 
-async def _ai_review_job():
-    await run_nightly_review(agent)
+# async def _ai_review_job():
+#     await run_nightly_review(agent)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_tables()
-    scheduler.add_job(_ai_review_job, "cron", hour=2, minute=0)
-    scheduler.start()
+    # scheduler.add_job(_ai_review_job, "cron", hour=2, minute=0)
+    # scheduler.start()
     yield
-    scheduler.shutdown()
+    # scheduler.shutdown()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -59,30 +90,49 @@ agent = Agent("anthropic:claude-sonnet-4-6")
 
 ENERGY_ORDER = {"low": 0, "medium": 1, "high": 2}
 
+
 def _within_energy(item_energy: str | None, max_energy: str | None) -> bool:
     if max_energy is None or item_energy is None:
         return True
     return ENERGY_ORDER.get(item_energy, 0) <= ENERGY_ORDER.get(max_energy, 2)
 
 
-def build_quest_data(energy_level: str | None = None, status_filter: str = "tracked") -> dict:
+def build_quest_data(
+    energy_level: str | None = None, status_filter: str = "tracked"
+) -> dict:
     today = date.today()
     now = datetime.now()
     all_qls = QuestLineAccess.list()
     all_quests = QuestAccess.list()
     all_tasks = TaskAccess.list()
 
-    filtered_qls = [ql for ql in all_qls if ql.status == status_filter and _within_energy(ql.energy, energy_level)]
-    filtered_quests = [q for q in all_quests if q.status == status_filter and _within_energy(q.energy, energy_level)]
+    filtered_qls = [
+        ql
+        for ql in all_qls
+        if ql.status == status_filter and _within_energy(ql.energy, energy_level)
+    ]
+    filtered_quests = [
+        q
+        for q in all_quests
+        if q.status == status_filter and _within_energy(q.energy, energy_level)
+    ]
     filtered_ql_ids = {ql.id for ql in filtered_qls}
 
-    hidden = sum(1 for i in all_qls + all_quests if not _within_energy(i.energy, energy_level))
-    deferred = sum(1 for i in all_qls + all_quests if i.defer_until and i.defer_until > now)
+    hidden = sum(
+        1 for i in all_qls + all_quests if not _within_energy(i.energy, energy_level)
+    )
+    deferred = sum(
+        1 for i in all_qls + all_quests if i.defer_until and i.defer_until > now
+    )
 
     tasks_by_quest: dict[str, list] = {}
     questless_tasks = []
     for t in all_tasks:
-        if t.status not in ("done", "evaluated") and _within_energy(t.energy, energy_level) and not (t.defer_until and t.defer_until > now):
+        if (
+            t.status not in ("done", "evaluated")
+            and _within_energy(t.energy, energy_level)
+            and not (t.defer_until and t.defer_until > now)
+        ):
             if t.quest_id:
                 tasks_by_quest.setdefault(t.quest_id, []).append(t)
             else:
@@ -106,14 +156,26 @@ def build_quest_data(energy_level: str | None = None, status_filter: str = "trac
 
     quest_lines_data = []
     for ql in filtered_qls:
-        ql_quests = [q for q in all_quests if q.quest_line_id == ql.id and q.status != "done" and _within_energy(q.energy, energy_level)]
-        quest_lines_data.append({
-            "id": ql.id,
-            "title": ql.title,
-            "quests": [_quest_dict(q) for q in ql_quests],
-        })
+        ql_quests = [
+            q
+            for q in all_quests
+            if q.quest_line_id == ql.id
+            and q.status != "done"
+            and _within_energy(q.energy, energy_level)
+        ]
+        quest_lines_data.append(
+            {
+                "id": ql.id,
+                "title": ql.title,
+                "quests": [_quest_dict(q) for q in ql_quests],
+            }
+        )
 
-    standalone = [_quest_dict(q) for q in filtered_quests if q.quest_line_id not in filtered_ql_ids]
+    standalone = [
+        _quest_dict(q)
+        for q in filtered_quests
+        if q.quest_line_id not in filtered_ql_ids
+    ]
 
     return {
         "quest_lines": quest_lines_data,
@@ -184,7 +246,9 @@ task, quest, or quest line (`target_id`). Use create_gm_note / update_gm_note / 
 @agent.system_prompt
 def dynamic_prompt() -> str:
     now = datetime.now(ZoneInfo("Europe/Copenhagen"))
-    parts = [f"The current date and time is {now.strftime('%A, %-d %B %Y %H:%M')} (Copenhagen time)."]
+    parts = [
+        f"The current date and time is {now.strftime('%A, %-d %B %Y %H:%M')} (Copenhagen time)."
+    ]
 
     tracked_qls = QuestLineAccess.list(col(QuestLine.status) == "tracked")
     if tracked_qls:
@@ -209,6 +273,7 @@ def dynamic_prompt() -> str:
 
 # --- Helpers ---
 
+
 def _patch(fields_model, **kwargs):
     return fields_model(**{k: v for k, v in kwargs.items() if v is not None})
 
@@ -226,54 +291,50 @@ def _access_for(item_type: str):
 
 # --- Task tools ---
 
+
 @agent.tool_plain
 async def create_task(
     title: str,
     text: str | None = None,
     quest_id: str | None = None,
-    status: str = "active",
+    status: StatusType = "active",
     deadline: datetime | None = None,
     defer_until: datetime | None = None,
-    energy: str | None = None,
-    threat_level: str = "medium",
+    energy: LevelType | None = None,
+    threat_level: LevelType = "medium",
     size: int | None = None,
 ) -> dict:
     """Create a single action. Tasks belong to quests (quest_id), never directly to quest lines.
     status: available / active / tracked / done / evaluated (default active).
     Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. threat_level: high / medium (default) / low."""
     response_cache.invalidate()
-    return compact(TaskAccess.create(TaskFields(
-        title=title, text=text or "", quest_id=quest_id, status=status,
-        deadline=deadline, defer_until=defer_until, energy=energy,
-        threat_level=threat_level, size=size,
-    )))
+    return compact(
+        TaskAccess.create(
+            TaskFields(
+                title=title,
+                text=text or "",
+                quest_id=quest_id,
+                status=status,
+                deadline=deadline,
+                defer_until=defer_until,
+                energy=energy,
+                threat_level=threat_level,
+                size=size,
+            )
+        )
+    )
 
 
+# TODO: Make task list (and this tool) support finding tasks that were done earlier
 @agent.tool_plain
-async def list_tasks(include_old_completed: bool = False) -> list[dict]:
-    """List tasks as a compact summary. By default only active tasks (not done/evaluated).
-    Pass include_old_completed=True to include completed tasks too — those will have a completed_at date."""
-    today = date.today()
-    tasks = TaskAccess.list() if include_old_completed else TaskAccess.list_active()
-    result = []
-    for t in tasks:
-        d: dict = {"id": t.id, "title": t.title, "status": t.status}
-        if t.energy:
-            d["energy"] = t.energy
-        if t.threat_level and t.threat_level != "medium":
-            d["threat"] = t.threat_level
-        if t.deadline:
-            d["due_days"] = (t.deadline.date() - today).days
-        if t.quest_id:
-            d["quest_id"] = t.quest_id
-        if t.user_review_flag:
-            d["user_review_flag"] = True
-        if include_old_completed and t.completed_at:
-            d["completed_at"] = t.completed_at.strftime("%Y-%m-%d")
-        result.append(d)
+async def list_tasks() -> list[str]:
+    """List tasks as a compact summary. By default only active tasks (not done/evaluated)."""
+    tasks = TaskAccess.list(notstatus="evaluated")
+    result = [TaskAccess.description(task) for task in tasks]
     return result
 
 
+# TODO: Continue fixing from here
 @agent.tool_plain
 async def update_task(
     task_id: str,
@@ -291,21 +352,32 @@ async def update_task(
     """Update any fields on a task. Valid statuses: available, active, tracked, done, evaluated.
     threat_level: high / medium / low. context_tags: list of context strings for the dashboard (pass [] to clear)."""
     response_cache.invalidate()
-    result = TaskAccess.update(task_id, _patch(
-        TaskFields,
-        title=title, status=status, text=text, deadline=deadline,
-        defer_until=defer_until, energy=energy, size=size, quest_id=quest_id,
-        threat_level=threat_level, context_tags=context_tags,
-    ))
+    result = TaskAccess.update(
+        task_id,
+        _patch(
+            TaskFields,
+            title=title,
+            status=status,
+            text=text,
+            deadline=deadline,
+            defer_until=defer_until,
+            energy=energy,
+            size=size,
+            quest_id=quest_id,
+            threat_level=threat_level,
+            context_tags=context_tags,
+        ),
+    )
     return compact(result) if result else None
 
 
 # --- Quest tools ---
 
+
 @agent.tool_plain
 async def create_quest(
     title: str,
-    status: str,
+    status: StatusType,
     text: str | None = None,
     quest_line_id: str | None = None,
     size: int | None = None,
@@ -315,16 +387,28 @@ async def create_quest(
     """Create a multi-step outcome. status is required — choose: available, active, tracked, or done.
     Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. deadline_type: hard or soft."""
     response_cache.invalidate()
-    return compact(QuestAccess.create(QuestFields(
-        title=title, text=text or "", status=status, quest_line_id=quest_line_id,
-        size=size, deadline=deadline, deadline_type=deadline_type,
-    )))
+    return compact(
+        QuestAccess.create(
+            QuestFields(
+                title=title,
+                text=text or "",
+                status=status,
+                quest_line_id=quest_line_id,
+                size=size,
+                deadline=deadline,
+                deadline_type=deadline_type,
+            )
+        )
+    )
 
 
 @agent.tool_plain
-async def list_quests(include_done: bool = False, quest_line_id: str | None = None) -> list[dict]:
+async def list_quests(
+    status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
+    quest_line_id: str | None = None,
+) -> list[dict]:
     """List quests. By default excludes completed ones."""
-    return compact_list(QuestAccess.listactive(include_done, quest_line_id))
+    return compact_list(QuestAccess.list(status=status, quest_line_id=quest_line_id))
 
 
 @agent.tool_plain
@@ -342,36 +426,58 @@ async def update_quest(
 ) -> dict | None:
     """Update any fields on a quest. Valid statuses: available, active, tracked, done, evaluated."""
     response_cache.invalidate()
-    result = QuestAccess.update(quest_id, _patch(
-        QuestFields,
-        title=title, status=status, text=text, deadline=deadline,
-        deadline_type=deadline_type, defer_until=defer_until, energy=energy,
-        size=size, quest_line_id=quest_line_id,
-    ))
+    result = QuestAccess.update(
+        quest_id,
+        _patch(
+            QuestFields,
+            title=title,
+            status=status,
+            text=text,
+            deadline=deadline,
+            deadline_type=deadline_type,
+            defer_until=defer_until,
+            energy=energy,
+            size=size,
+            quest_line_id=quest_line_id,
+        ),
+    )
     return compact(result) if result else None
 
 
 # --- Quest Line tools ---
 
+
 @agent.tool_plain
 async def create_quest_line(
     title: str,
-    status: str,
+    status: StatusType,
     text: str | None = None,
     deadline: datetime | None = None,
     deadline_type: str | None = None,
 ) -> dict:
     """Create a long-running project. status is required — choose: available, active, tracked, or done."""
     response_cache.invalidate()
-    return compact(QuestLineAccess.create(QuestLineFields(
-        title=title, text=text or "", status=status, deadline=deadline, deadline_type=deadline_type,
-    )))
+    return compact(
+        QuestLineAccess.create(
+            QuestLineFields(
+                title=title,
+                text=text or "",
+                status=status,
+                deadline=deadline,
+                deadline_type=deadline_type,
+            )
+        )
+    )
 
 
 @agent.tool_plain
 async def list_quest_lines(include_done: bool = False) -> list[dict]:
     """List quest lines. By default excludes completed ones."""
-    return compact_list(QuestLineAccess.listactive(include_done))
+    if include_done:
+        status = None
+    else:
+        status = "unfinished"
+    return compact_list(QuestLineAccess.list(status=status))
 
 
 @agent.tool_plain
@@ -388,15 +494,25 @@ async def update_quest_line(
 ) -> dict | None:
     """Update any fields on a quest line. Valid statuses: available, active, tracked, done, evaluated."""
     response_cache.invalidate()
-    result = QuestLineAccess.update(quest_line_id, _patch(
-        QuestLineFields,
-        title=title, status=status, text=text, deadline=deadline,
-        deadline_type=deadline_type, defer_until=defer_until, energy=energy, size=size,
-    ))
+    result = QuestLineAccess.update(
+        quest_line_id,
+        _patch(
+            QuestLineFields,
+            title=title,
+            status=status,
+            text=text,
+            deadline=deadline,
+            deadline_type=deadline_type,
+            defer_until=defer_until,
+            energy=energy,
+            size=size,
+        ),
+    )
     return compact(result) if result else None
 
 
 # --- Review tools ---
+
 
 @agent.tool_plain
 async def mark_reviewed(item_type: str, item_id: str) -> bool:
@@ -413,24 +529,29 @@ async def flag_for_review(item_type: str, item_id: str, user_review_text: str) -
     item_type must be 'task', 'quest', or 'quest_line'."""
     response_cache.invalidate()
     access = _access_for(item_type)
-    return access.flag_for_review(item_id, user_review_text) is not None if access else False
+    return (
+        access.flag_for_review(item_id, user_review_text) is not None
+        if access
+        else False
+    )
 
 
 @agent.tool_plain
 async def next_review_item() -> dict | None:
     """Get the single item most overdue for user review. Returns None if nothing needs reviewing."""
-    return get_next_review_item()
+    return get_next_review_item_formatted()
 
 
 # --- GM note tools ---
+
 
 @agent.tool_plain
 async def create_gm_note(
     target_id: str,
     title: str,
     text: str,
-    trigger_type: str | None = None,
-    note_type: str | None = None,
+    trigger_type: GMNoteTrigger | None = None,
+    note_type: GMNoteType | None = None,
     trigger_date: date | None = None,
 ) -> dict:
     """Create a GM note — your working memory attached to a task, quest, or quest line (target_id).
@@ -438,10 +559,18 @@ async def create_gm_note(
     is marked done), or 'review' (context for interactive user review, no automatic trigger).
     note_type: 'regularcheckin', 'recurring', or 'other'."""
     response_cache.invalidate()
-    return compact(GMNoteAccess.create(GMNoteFields(
-        target_id=target_id, title=title, text=text,
-        trigger_type=trigger_type, note_type=note_type, trigger_date=trigger_date,
-    )))
+    return compact(
+        GMNoteAccess.create(
+            GMNoteFields(
+                target_id=target_id,
+                title=title,
+                text=text,
+                trigger_type=trigger_type,
+                note_type=note_type,
+                trigger_date=trigger_date,
+            )
+        )
+    )
 
 
 @agent.tool_plain
@@ -453,9 +582,15 @@ async def update_gm_note(
 ) -> dict | None:
     """Update a GM note. Set is_active=False once a note has been acted on and is no longer needed."""
     response_cache.invalidate()
-    result = GMNoteAccess.update(note_id, _patch(
-        GMNoteFields, text=text, trigger_date=trigger_date, is_active=is_active,
-    ))
+    result = GMNoteAccess.update(
+        note_id,
+        _patch(
+            GMNoteFields,
+            text=text,
+            trigger_date=trigger_date,
+            is_active=is_active,
+        ),
+    )
     return compact(result) if result else None
 
 
@@ -466,6 +601,7 @@ async def list_gm_notes(target_id: str) -> list[dict]:
 
 
 # --- Inbox tools ---
+
 
 @agent.tool_plain
 async def create_inbox_item(text: str) -> dict:
@@ -497,7 +633,7 @@ async def list_inbox_items() -> list[dict]:
 
 
 @agent.tool_plain
-async def update_inbox_item(item_id: str, status: str) -> dict | None:
+async def update_inbox_item(item_id: str, status: InboxStatusType) -> dict | None:
     """Update an inbox item's status. Valid values: 'unprocessed', 'processed', 'deferred'
     (deferred items stay in the queue but sort last)."""
     response_cache.invalidate()
@@ -506,6 +642,7 @@ async def update_inbox_item(item_id: str, status: str) -> dict | None:
 
 
 # --- Subject tools ---
+
 
 @agent.tool_plain
 async def create_subject(
@@ -517,7 +654,11 @@ async def create_subject(
     """Create a new subject. summary is a single sentence used in the system prompt — keep it
     concise. text is the full memory contents."""
     response_cache.invalidate()
-    return compact(SubjectAccess.create(SubjectFields(title=title, text=text, summary=summary, state=state)))
+    return compact(
+        SubjectAccess.create(
+            SubjectFields(title=title, text=text, summary=summary, state=state)
+        )
+    )
 
 
 @agent.tool_plain
@@ -530,9 +671,16 @@ async def update_subject(
 ) -> dict | None:
     """Update a subject. Always update summary when updating text — it is what gets shown in context."""
     response_cache.invalidate()
-    result = SubjectAccess.update(subject_id, _patch(
-        SubjectFields, title=title, text=text, summary=summary, state=state,
-    ))
+    result = SubjectAccess.update(
+        subject_id,
+        _patch(
+            SubjectFields,
+            title=title,
+            text=text,
+            summary=summary,
+            state=state,
+        ),
+    )
     return compact(result) if result else None
 
 
@@ -549,13 +697,23 @@ async def get_subject(subject_id: str) -> dict | None:
     return compact(s) if s else None
 
 
+@agent.tool_plain
+async def write_log(title: str, text: str = "") -> dict:
+    """Write a log entry visible in the activity log. Use for summaries, observations,
+    or notes you want the user to be able to review later."""
+    return compact(LogEntryAccess.write(title, text))
+
+
 # --- Helpers ---
+
 
 def compact(item) -> dict:
     return item.model_dump(mode="json", exclude_none=True)
 
+
 def compact_list(items) -> list[dict]:
     return [compact(i) for i in items]
+
 
 _TOOL_LABELS = {
     "create_task": "Task created",
@@ -574,12 +732,40 @@ _TOOL_LABELS = {
     "flag_for_review": "Flagged for review",
 }
 
-_ID_ARGS = {"task_id", "quest_id", "quest_line_id", "subject_id", "item_id", "item_type", "note_id", "target_id"}
-_SKIP_FIELDS = {"id", "created_at", "updated_at", "completed_at", "last_user_review", "title", "text", "quest_line_id", "quest_id", "target_id"}
-_CREATE_TOOLS = {"create_task", "create_quest", "create_quest_line", "create_subject", "create_inbox_item", "create_gm_note"}
+_ID_ARGS = {
+    "task_id",
+    "quest_id",
+    "quest_line_id",
+    "subject_id",
+    "item_id",
+    "item_type",
+    "note_id",
+    "target_id",
+}
+_SKIP_FIELDS = {
+    "id",
+    "created_at",
+    "updated_at",
+    "completed_at",
+    "last_user_review",
+    "title",
+    "text",
+    "quest_line_id",
+    "quest_id",
+    "target_id",
+}
+_CREATE_TOOLS = {
+    "create_task",
+    "create_quest",
+    "create_quest_line",
+    "create_subject",
+    "create_inbox_item",
+    "create_gm_note",
+}
+
 
 def extract_tool_events(result) -> list[str]:
-    returns: dict[str, any] = {}
+    returns: dict[str, Any] = {}
     for msg in result.all_messages():
         for part in getattr(msg, "parts", []):
             if not isinstance(part, ToolReturnPart):
@@ -632,22 +818,41 @@ def extract_tool_events(result) -> list[str]:
 
             if name in _CREATE_TOOLS:
                 if isinstance(ret, dict):
-                    changes = {k: v for k, v in ret.items() if k not in _SKIP_FIELDS and v is not None}
+                    changes = {
+                        k: v
+                        for k, v in ret.items()
+                        if k not in _SKIP_FIELDS and v is not None
+                    }
                 else:
-                    changes = {k: v for k, v in args.items() if k not in _ID_ARGS and v is not None and k not in ("title", "text")}
+                    changes = {
+                        k: v
+                        for k, v in args.items()
+                        if k not in _ID_ARGS
+                        and v is not None
+                        and k not in ("title", "text")
+                    }
             else:
-                changes = {k: v for k, v in args.items() if k not in _ID_ARGS and v is not None and k not in ("title", "text")}
+                changes = {
+                    k: v
+                    for k, v in args.items()
+                    if k not in _ID_ARGS
+                    and v is not None
+                    and k not in ("title", "text")
+                }
 
             parts_str = label
             if item_name:
                 parts_str += f": {item_name}"
             if changes:
-                parts_str += " (" + ", ".join(f"{k}: {v}" for k, v in changes.items()) + ")"
+                parts_str += (
+                    " (" + ", ".join(f"{k}: {v}" for k, v in changes.items()) + ")"
+                )
             events.append(parts_str)
     return events
 
 
 # --- Logging ---
+
 
 def log_run(label: str, result) -> None:
     usage = result.usage()
@@ -661,6 +866,7 @@ def log_run(label: str, result) -> None:
 
 
 # --- API ---
+
 
 class HistoryMessage(BaseModel):
     role: str
@@ -694,55 +900,64 @@ def build_history(history: list[HistoryMessage]):
     return result
 
 
-def _next_item() -> dict | None:
-    inbox = InboxAccess.get_next()
-    if inbox:
-        return {"kind": "inbox", **compact(inbox)}
-    review = get_next_review_item()
-    if review:
-        return {"kind": "review", **review}
-    return None
+@app.get("/inbox/next")
+async def inbox_next() -> dict:
+    item = InboxAccess.get_next()
+    return {
+        "item": compact(item) if item else None,
+        "count": len(InboxAccess.list_unprocessed()),
+    }
+
+
+class InboxAdvanceRequest(BaseModel):
+    item_id: str
+    action: Literal["processed", "deferred"]
+
+
+@app.post("/inbox/advance")
+async def inbox_advance(request: InboxAdvanceRequest) -> dict:
+    response_cache.invalidate()
+    InboxAccess.update(request.item_id, InboxItemFields(status=request.action))  # type: ignore[arg-type]
+    item = InboxAccess.get_next()
+    return {
+        "item": compact(item) if item else None,
+        "count": len(InboxAccess.list_unprocessed()),
+    }
 
 
 @app.get("/review/next")
 async def review_next() -> dict:
     return {
-        "item": _next_item(),
-        "inbox_count": len(InboxAccess.list_unprocessed()),
-        "review_count": count_review_items(),
+        "item": get_next_review_item_formatted(),
+        "count": len(get_all_review_items()),
     }
 
 
-class AdvanceRequest(BaseModel):
-    kind: str  # "inbox" | "review"
+class ReviewAdvanceRequest(BaseModel):
     item_id: str
-    item_type: str | None = None
-    action: str  # inbox: "processed" | "deferred"; review: "mark" | "done" | "defer"
+    item_type: Literal["task", "quest", "quest_line"]
+    action: Literal["mark", "defer", "done"]
 
 
 @app.post("/review/advance")
-async def review_advance(request: AdvanceRequest) -> dict:
+async def review_advance(request: ReviewAdvanceRequest) -> dict:
     response_cache.invalidate()
     defer_to = datetime.now() + timedelta(days=7)
-
-    if request.kind == "inbox":
-        InboxAccess.update(request.item_id, InboxItemFields(status=request.action))
-    else:
-        access = _access_for(request.item_type)
-        if access:
-            if request.action == "done" and request.item_type == "task":
-                TaskAccess.update(request.item_id, TaskFields(status="done"))
-                access.mark_reviewed(request.item_id)
-            elif request.action == "defer":
-                access.update(request.item_id, _patch(access.fields_model, defer_until=defer_to))
-                access.mark_reviewed(request.item_id)
-            else:  # "mark"
-                access.mark_reviewed(request.item_id)
-
+    access = _access_for(request.item_type)  # type: ignore[arg-type]
+    if access:
+        if request.action == "done" and request.item_type == "task":
+            TaskAccess.update(request.item_id, TaskFields(status="done"))
+            access.mark_reviewed(request.item_id)
+        elif request.action == "defer":
+            access.update(  # type: ignore[arg-type]
+                request.item_id, _patch(access.fields_model, defer_until=defer_to)
+            )
+            access.mark_reviewed(request.item_id)
+        else:
+            access.mark_reviewed(request.item_id)
     return {
-        "item": _next_item(),
-        "inbox_count": len(InboxAccess.list_unprocessed()),
-        "review_count": count_review_items(),
+        "item": get_next_review_item_formatted(),
+        "count": len(get_all_review_items()),
     }
 
 
@@ -759,17 +974,6 @@ class InitialRequest(BaseModel):
     energy_level: str | None = None
 
 
-@app.post("/initial")
-async def initial(request: InitialRequest) -> ChatResponse:
-    if request.mode == "processing":
-        summary = build_review_summary()
-        return ChatResponse(response=summary)
-
-    if request.mode == "quests":
-        data = build_quest_data(request.energy_level)
-        return ChatResponse(response="", quest_data=data)
-
-
 @app.get("/quests")
 async def quests_data(energy: str | None = None, status: str = "tracked") -> dict:
     return build_quest_data(energy, status)
@@ -782,7 +986,8 @@ async def chat(request: ChatRequest) -> ChatResponse:
     if request.energy_level:
         message = f"[My current energy level: {request.energy_level}]\n{message}"
     result = await agent.run(
-        message, message_history=history,
+        message,
+        message_history=history,
         model_settings=CACHE_SETTINGS,
     )
     log_run("chat", result)
@@ -796,7 +1001,8 @@ async def dashboard() -> dict:
     now = datetime.now()
     all_tasks = TaskAccess.list()
     active = [
-        t for t in all_tasks
+        t
+        for t in all_tasks
         if t.status not in ("done", "evaluated")
         and t.context_tags
         and not (t.defer_until and t.defer_until > now)
@@ -837,7 +1043,14 @@ async def list_ai_calls(limit: int = 50) -> list[dict]:
     return [c.model_dump(mode="json") for c in calls[:limit]]
 
 
+@app.get("/log-entries")
+async def list_log_entries(limit: int = 50) -> list[dict]:
+    entries = sorted(LogEntryAccess.list(), key=lambda e: e.created_at, reverse=True)
+    return [e.model_dump(mode="json") for e in entries[:limit]]
+
+
 # --- Import / export ---
+
 
 @app.get("/export")
 async def export_data() -> Response:

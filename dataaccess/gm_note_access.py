@@ -7,7 +7,7 @@ from dataaccess import ItemAccess
 
 
 class GMNoteAccess(ItemAccess[GMNote, GMNoteFields]):
-    store_model = GMNote
+    db_model = GMNote
     fields_model = GMNoteFields
     default_filters = (col(GMNote.is_active),)
 
@@ -16,3 +16,16 @@ class GMNoteAccess(ItemAccess[GMNote, GMNoteFields]):
         return cls.list(
             col(GMNote.trigger_date) <= date.today(),
         )
+
+    @classmethod
+    def list_notes_for_item(cls, item_id: str) -> list[GMNote]:
+        return cls.list(col(GMNote.target_id) == item_id)
+
+    @classmethod
+    def description(cls, note: GMNote) -> str:
+        lines = [f"{note.id} - {note.title} (type={note.note_type}, trigger={note.trigger_type})"]
+        if note.text:
+            lines.append(f"  {note.text}")
+        if note.trigger_date:
+            lines.append(f"  trigger_date: {note.trigger_date}")
+        return "\n".join(lines)
