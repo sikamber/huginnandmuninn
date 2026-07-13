@@ -3,7 +3,8 @@ from typing import Literal
 from sqlalchemy import SQLColumnExpression
 from sqlmodel import col
 from models import Task, Quest, QuestFields, QuestLine, QuestLineFields, GMNote
-from dataaccess import TaskAccess, ActionableAccess, GMNoteAccess
+from dataaccess.base_access import ActionableAccess
+from dataaccess.gm_note_access import GMNoteAccess
 
 
 class QuestLineAccess(ActionableAccess[QuestLine, QuestLineFields]):
@@ -90,6 +91,10 @@ class QuestAccess(ActionableAccess[Quest, QuestFields]):
         prefetched_tasks_by_quest_id: dict[str, list[Task]] | None = None,
         prefetched_gm_notes_by_item_id: dict[str, list[GMNote]] | None = None,
     ) -> str:
+        # Function-level import: TaskAccess imports QuestAccess back, so a
+        # module-level import would create a cycle during package init.
+        from dataaccess.task_access import TaskAccess
+
         if quest.quest_line_id is None:
             quest_line = None
         elif prefetched_quest_lines_by_id is not None:

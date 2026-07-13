@@ -3,15 +3,38 @@ from __future__ import annotations
 from sqlmodel import Session, select
 
 from database import engine
-from models import GMNote, InboxItem, Quest, QuestLine, Subject, Task
+from models import (
+    GMNote,
+    InboxItem,
+    Quest,
+    QuestLine,
+    Resource,
+    Reward,
+    Skill,
+    SkillTree,
+    Subject,
+    Task,
+)
 
 # Parents before children, so re-imported rows can satisfy foreign keys
-# (Task.quest_id -> Quest.id, Quest.quest_line_id -> QuestLine.id).
-EXPORT_MODELS = [QuestLine, Quest, Task, InboxItem, GMNote, Subject]
+# (Task.quest_id -> Quest.id, Quest.quest_line_id -> QuestLine.id,
+# Skill.skill_tree_id -> SkillTree.id, Reward -> Skill/Resource/Task).
+EXPORT_MODELS = [
+    QuestLine,
+    Quest,
+    Task,
+    SkillTree,
+    Skill,
+    Resource,
+    Reward,
+    InboxItem,
+    GMNote,
+    Subject,
+]
 
 # Bump whenever a model change would make older exports incompatible
 # (e.g. a renamed or retyped field that import would silently mishandle).
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class SchemaVersionError(Exception):

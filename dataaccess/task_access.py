@@ -5,7 +5,7 @@ from sqlalchemy import SQLColumnExpression
 from sqlmodel import col
 
 from models import Task, TaskFields, Quest, GMNote
-from dataaccess import ActionableAccess, QuestAccess, GMNoteAccess
+from dataaccess.base_access import ActionableAccess
 
 
 class TaskAccess(ActionableAccess[Task, TaskFields]):
@@ -60,6 +60,11 @@ class TaskAccess(ActionableAccess[Task, TaskFields]):
         prefetched_quests_by_id: dict[str, Quest] | None = None,
         prefetched_gm_notes_by_item_id: dict[str, list[GMNote]] | None = None,
     ) -> str:
+        # Function-level imports: QuestAccess/GMNoteAccess import TaskAccess back,
+        # so module-level imports would create a cycle during package init.
+        from dataaccess.gm_note_access import GMNoteAccess
+        from dataaccess.quest_access import QuestAccess
+
         if task.quest_id is None:
             quest = None
         elif prefetched_quests_by_id is not None:

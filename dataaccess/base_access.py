@@ -82,6 +82,18 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
     ItemAccess[M, F], abstract=True
 ):
     @classmethod
+    def update(cls, item_id: str, fields: F) -> M | None:
+        result = super().update(item_id, fields)
+        if result and result.status in ("done", "evaluated"):
+            # Post-commit so rewards are only granted once the status change
+            # has actually been persisted. Idempotent: granted rewards are
+            # stamped and never applied twice.
+            from dataaccess.gamification_access import RewardAccess
+
+            RewardAccess.grant_for_target(item_id)
+        return result
+
+    @classmethod
     def mark_reviewed(cls, item_id: str) -> M | None:
         patch_fields = cls.fields_model(
             user_review_flag=False, last_user_review=datetime.now()

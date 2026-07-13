@@ -13,6 +13,13 @@ export default defineConfig({
       "/tasks": "http://localhost:8000",
       "/review": "http://localhost:8000",
       "/log-entries": "http://localhost:8000",
+      "/quests": "http://localhost:8000",
+      "/ai-calls": "http://localhost:8000",
+      "/jobs": "http://localhost:8000",
+      "/gamification": "http://localhost:8000",
+      "/skill-trees": "http://localhost:8000",
+      "/skills": "http://localhost:8000",
+      "/resources": "http://localhost:8000",
     },
   },
 })

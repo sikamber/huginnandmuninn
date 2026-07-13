@@ -6,3 +6,13 @@ from .quest import QuestLineFields, QuestLine, QuestFields, Quest
 from .subject import SubjectFields, Subject
 from .ai_call import AICallFields, AICall
 from .log_entry import LogEntryFields, LogEntry
+from .gamification import (
+    SkillTreeFields,
+    SkillTree,
+    SkillFields,
+    Skill,
+    ResourceFields,
+    Resource,
+    RewardFields,
+    Reward,
+)

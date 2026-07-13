@@ -6,3 +6,9 @@ from .quest_access import QuestAccess, QuestLineAccess
 from .subject_access import SubjectAccess
 from .ai_call_access import AICallAccess
 from .log_entry_access import LogEntryAccess
+from .gamification_access import (
+    SkillTreeAccess,
+    SkillAccess,
+    ResourceAccess,
+    RewardAccess,
+)

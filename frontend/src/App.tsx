@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-type Mode = "inbox" | "review" | "quests" | "dashboard" | "ai_calls";
+type Mode = "inbox" | "review" | "quests" | "dashboard" | "progress" | "ai_calls";
 type Energy = "low" | "medium" | "high";
 
 interface TaskData {
@@ -37,6 +37,44 @@ interface QuestOverviewData {
 interface DashboardGroup {
   tag: string;
   tasks: TaskData[];
+}
+
+interface SkillData {
+  id: string;
+  title: string;
+  text: string;
+  xp: number;
+  level: number;
+  xp_into_level: number;
+  xp_for_next_level: number;
+}
+
+interface SkillTreeData {
+  id: string;
+  title: string;
+  text: string;
+  total_xp: number;
+  level: number;
+  xp_into_level: number;
+  xp_for_next_level: number;
+  skills: SkillData[];
+}
+
+interface ResourceData {
+  id: string;
+  title: string;
+  text: string;
+  amount: number;
+  regen_mode: "none" | "fixed" | "proportional";
+  regen_rate: number;
+  default_amount: number | null;
+  last_regen_at: string | null;
+}
+
+interface GamificationData {
+  skill_trees: SkillTreeData[];
+  orphan_skills: SkillData[];
+  resources: ResourceData[];
 }
 
 interface ReviewSubItem {
@@ -94,6 +132,7 @@ const MODES: { id: Mode; label: string }[] = [
   { id: "review", label: "Review" },
   { id: "quests", label: "Quests" },
   { id: "dashboard", label: "Dashboard" },
+  { id: "progress", label: "Progress" },
   { id: "ai_calls", label: "AI Calls" },
 ];
 
@@ -864,6 +903,222 @@ function AiReviewButton() {
   );
 }
 
+// ---- Progress (gamification POC) -------------------------------------------
+
+function LevelChip({ level }: { level: number }) {
+  return (
+    <span style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem", borderRadius: 4, marginLeft: "0.4rem", background: "var(--c-chip-neutral-bg)", color: "var(--c-chip-neutral-text)", border: "1px solid var(--c-chip-neutral-border)", fontWeight: 600 }}>
+      Lv {level}
+    </span>
+  );
+}
+
+function XpBar({ into, next }: { into: number; next: number }) {
+  const pct = next > 0 ? Math.min((into / next) * 100, 100) : 0;
+  return (
+    <div style={{ background: "var(--c-border-light)", borderRadius: 3, height: 6, marginTop: "0.25rem" }}>
+      <div style={{ width: `${pct}%`, background: "#0070f3", height: 6, borderRadius: 3 }} />
+    </div>
+  );
+}
+
+function regenLabel(r: ResourceData): string | null {
+  if (r.regen_mode === "fixed")
+    return `${r.regen_rate > 0 ? "+" : ""}${r.regen_rate}/day${r.default_amount != null ? ` → ${r.default_amount}` : ""}`;
+  if (r.regen_mode === "proportional")
+    return `${Math.round(r.regen_rate * 100)}%/day of gap → ${r.default_amount ?? 0}`;
+  return null;
+}
+
+function ProgressPage({ energy }: { energy: Energy | null }) {
+  const [data, setData] = useState<GamificationData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [newTree, setNewTree] = useState("");
+  const [newSkill, setNewSkill] = useState("");
+  const [newSkillTree, setNewSkillTree] = useState("");
+  const [newResource, setNewResource] = useState({ title: "", amount: "0", regen_mode: "none", regen_rate: "0", default_amount: "" });
+
+  async function load() {
+    setLoading(true);
+    try {
+      const d = await fetch("/gamification").then(r => r.json());
+      setData(d);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { load(); }, []);
+
+  async function post(url: string, body: unknown) {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) {
+      const detail = await res.json().then(d => d.detail).catch(() => res.statusText);
+      alert(`Request failed: ${detail}`);
+    }
+    await load();
+  }
+
+  async function spend(r: ResourceData) {
+    const raw = window.prompt(`Spend how much ${r.title}? (have ${r.amount})`);
+    if (!raw) return;
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    await post(`/resources/${r.id}/spend`, { amount });
+  }
+
+  async function addTree() {
+    if (!newTree.trim()) return;
+    await post("/skill-trees", { title: newTree.trim() });
+    setNewTree("");
+  }
+
+  async function addSkill() {
+    if (!newSkill.trim()) return;
+    await post("/skills", { title: newSkill.trim(), skill_tree_id: newSkillTree || null });
+    setNewSkill("");
+  }
+
+  async function addResource() {
+    if (!newResource.title.trim()) return;
+    await post("/resources", {
+      title: newResource.title.trim(),
+      amount: Number(newResource.amount) || 0,
+      regen_mode: newResource.regen_mode,
+      regen_rate: Number(newResource.regen_rate) || 0,
+      default_amount: newResource.default_amount === "" ? null : Number(newResource.default_amount),
+    });
+    setNewResource({ title: "", amount: "0", regen_mode: "none", regen_rate: "0", default_amount: "" });
+  }
+
+  function getContext() {
+    if (!data) return "";
+    const lines = ["[Current progress overview:"];
+    for (const tree of data.skill_trees) {
+      lines.push(`Skill tree "${tree.title}" — level ${tree.level}, ${tree.total_xp} XP total`);
+      for (const s of tree.skills) lines.push(`  Skill "${s.title}" — level ${s.level}, ${s.xp} XP`);
+    }
+    for (const s of data.orphan_skills) lines.push(`Skill (no tree) "${s.title}" — level ${s.level}, ${s.xp} XP`);
+    for (const r of data.resources) lines.push(`Resource "${r.title}": ${r.amount}${regenLabel(r) ? ` (${regenLabel(r)})` : ""}`);
+    lines.push("]");
+    return lines.join("\n") + "\n";
+  }
+
+  function skillRow(s: SkillData, indent: boolean) {
+    return (
+      <div key={s.id} style={{ padding: "0.35rem 0", paddingLeft: indent ? "0.75rem" : 0 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>
+            {s.title}
+            <LevelChip level={s.level} />
+          </span>
+          <span style={{ fontSize: "0.75rem", color: "var(--c-text-muted)" }}>
+            {s.xp_into_level} / {s.xp_for_next_level} XP
+          </span>
+        </div>
+        <XpBar into={s.xp_into_level} next={s.xp_for_next_level} />
+      </div>
+    );
+  }
+
+  if (!data) return <div style={{ color: "var(--c-text-dim)" }}>Loading…</div>;
+
+  const inputStyle = { fontSize: "0.8rem", padding: "0.25rem 0.4rem", border: "1px solid var(--c-input-border)", borderRadius: 4, background: "var(--c-input-bg)", color: "var(--c-text-primary)" };
+  const btnStyle = { fontSize: "0.8rem", padding: "0.25rem 0.6rem", background: "#0070f3", color: "white", border: "none", borderRadius: 4, cursor: "pointer" };
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "0.75rem" }}>
+        <button onClick={load} style={{ fontSize: "0.8rem", padding: "0.2rem 0.6rem" }}>
+          {loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+
+      <div style={{ display: "grid", gap: "1rem" }}>
+        {data.skill_trees.map(tree => (
+          <div key={tree.id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", background: "var(--c-bg-card)" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span style={{ fontWeight: 700, fontSize: "0.95rem", color: "var(--c-text-primary)" }}>
+                {tree.title}
+                <LevelChip level={tree.level} />
+              </span>
+              <span style={{ fontSize: "0.75rem", color: "var(--c-text-muted)" }}>
+                {tree.xp_into_level} / {tree.xp_for_next_level} XP
+              </span>
+            </div>
+            <XpBar into={tree.xp_into_level} next={tree.xp_for_next_level} />
+            <div style={{ marginTop: "0.5rem" }}>
+              {tree.skills.length === 0
+                ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no skills yet</div>
+                : tree.skills.map(s => skillRow(s, true))}
+            </div>
+          </div>
+        ))}
+
+        {data.orphan_skills.length > 0 && (
+          <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", background: "var(--c-bg-card)" }}>
+            <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Skills without a tree</div>
+            {data.orphan_skills.map(s => skillRow(s, false))}
+          </div>
+        )}
+
+        <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", background: "var(--c-bg-card)" }}>
+          <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Resources</div>
+          {data.resources.length === 0
+            ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no resources yet</div>
+            : data.resources.map((r, i) => (
+              <div key={r.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.4rem 0", borderTop: i > 0 ? "1px solid var(--c-border-light)" : undefined }}>
+                <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>
+                  {r.title}
+                  <span style={{ fontWeight: 700, marginLeft: "0.4rem" }}>{Math.round(r.amount * 10) / 10}</span>
+                  {regenLabel(r) && (
+                    <span style={{ fontSize: "0.7rem", color: "var(--c-text-dim)", marginLeft: "0.4rem" }}>{regenLabel(r)}</span>
+                  )}
+                </span>
+                <button onClick={() => spend(r)} style={{ ...btnStyle, background: "#10b981", flexShrink: 0 }}>Spend</button>
+              </div>
+            ))}
+        </div>
+
+        {/* rough create forms — placeholder until the real config UI */}
+        <div style={{ border: "1px dashed var(--c-border)", borderRadius: 8, padding: "1rem" }}>
+          <div style={{ fontWeight: 700, fontSize: "0.85rem", marginBottom: "0.6rem", color: "var(--c-text-muted)" }}>Add (POC)</div>
+          <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
+            <input style={inputStyle} placeholder="New skill tree" value={newTree} onChange={e => setNewTree(e.target.value)} />
+            <button style={btnStyle} onClick={addTree}>Add tree</button>
+          </div>
+          <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
+            <input style={inputStyle} placeholder="New skill" value={newSkill} onChange={e => setNewSkill(e.target.value)} />
+            <select style={inputStyle} value={newSkillTree} onChange={e => setNewSkillTree(e.target.value)}>
+              <option value="">no tree</option>
+              {data.skill_trees.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+            </select>
+            <button style={btnStyle} onClick={addSkill}>Add skill</button>
+          </div>
+          <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}>
+            <input style={inputStyle} placeholder="New resource" value={newResource.title} onChange={e => setNewResource({ ...newResource, title: e.target.value })} />
+            <input style={{ ...inputStyle, width: 60 }} placeholder="amount" value={newResource.amount} onChange={e => setNewResource({ ...newResource, amount: e.target.value })} />
+            <select style={inputStyle} value={newResource.regen_mode} onChange={e => setNewResource({ ...newResource, regen_mode: e.target.value })}>
+              <option value="none">no regen</option>
+              <option value="fixed">fixed/day</option>
+              <option value="proportional">proportional/day</option>
+            </select>
+            {newResource.regen_mode !== "none" && (
+              <>
+                <input style={{ ...inputStyle, width: 60 }} placeholder="rate" value={newResource.regen_rate} onChange={e => setNewResource({ ...newResource, regen_rate: e.target.value })} />
+                <input style={{ ...inputStyle, width: 60 }} placeholder="default" value={newResource.default_amount} onChange={e => setNewResource({ ...newResource, default_amount: e.target.value })} />
+              </>
+            )}
+            <button style={btnStyle} onClick={addResource}>Add resource</button>
+          </div>
+        </div>
+      </div>
+
+      <AiChat mode="progress" energy={energy} getContext={getContext} onRefresh={load} />
+    </div>
+  );
+}
+
 // ---- App shell -------------------------------------------------------------
 
 export default function App() {
@@ -939,6 +1194,9 @@ export default function App() {
       </div>
       <div style={{ display: mode === "quests" ? "block" : "none" }}>
         <Quests energy={energy} />
+      </div>
+      <div style={{ display: mode === "progress" ? "block" : "none" }}>
+        <ProgressPage energy={energy} />
       </div>
       <div style={{ display: mode === "ai_calls" ? "block" : "none" }}>
         <AICalls />

@@ -42,6 +42,7 @@ from backup import (
 )
 from cache import response_cache
 from database import create_tables
+from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, RegenMode, level_progress
 from models import (
     Quest,
     QuestFields,
@@ -54,6 +55,10 @@ from models import (
     GMNoteFields,
     SubjectFields,
     LogEntryFields,
+    SkillTreeFields,
+    SkillFields,
+    ResourceFields,
+    RewardFields,
 )
 from dataaccess import (
     TaskAccess,
@@ -64,6 +69,10 @@ from dataaccess import (
     SubjectAccess,
     AICallAccess,
     LogEntryAccess,
+    SkillTreeAccess,
+    SkillAccess,
+    ResourceAccess,
+    RewardAccess,
 )
 from jobs import run_nightly_review
 from review import get_all_review_items, get_next_review_item_formatted
@@ -228,6 +237,36 @@ task, quest, or quest line (`target_id`). Use create_gm_note / update_gm_note / 
   - `other`: anything else
 - Deactivate a note (`update_gm_note(is_active=False)`) once you've acted on it.
 
+## Gamification — skills and resources
+The user earns rewards for completing tasks and quests. Two kinds:
+- **Skills**: grow-only XP tracks grouped into skill trees (e.g. tree "Fitness" with skills
+  "Running", "Strength"). Levels are computed from XP; each level costs more than the last.
+  Skill XP never decreases and is only granted through rewards on completed items.
+- **Resources**: spendable currencies (e.g. "Gold"). Only resources can be spent. Resources
+  may automatically decay or replenish each night toward a default value.
+
+Deciding rewards — set them when creating a task/quest (rewards parameter) or with
+set_rewards; they are granted automatically when the item is marked done:
+- Scale skill XP with size (Fibonacci): size 1 ≈ 5–10 XP, size 3 ≈ 15–30, size 5 ≈ 30–50,
+  size 8 ≈ 50–80, size 13+ ≈ 100+. Lean toward the top of the range for high threat_level or
+  high energy, the bottom for low. Quests award a completion bonus on top of their tasks —
+  roughly the size of one of their larger tasks.
+- Only award skills the item genuinely exercises — usually one, at most two. Never sprinkle
+  token XP across many skills.
+- Resources drive the everyday loop: use them to make upkeep, chores, and recurring
+  maintenance worth doing, and to sweeten dreaded or unattractive tasks. A routine upkeep
+  task that doesn't meaningfully grow a skill should usually award a small resource amount
+  instead of XP. Scale resource rewards with how unpleasant or easily-postponed the task is,
+  more than with its size.
+- Genuinely trivial tasks may award nothing at all.
+- Resource rewards may be negative to represent a cost — e.g. an action that consumes one
+  resource to produce another. Balances clamp at 0 rather than failing, so check the
+  balance first and don't create actions whose cost can't actually be paid.
+- Never adjust skill XP or resource amounts directly to "grant" rewards — always attach
+  rewards so granting stays tied to completion. Use spend_resource (with a reason) when the
+  user spends; use update_resource only for setup or corrections the user asks for.
+- Create or propose new skills, trees, or resources only with the user's agreement.
+
 ## General behaviour
 - Summarise meaningfully — don't just read lists back.
 - Do not use emojis or emoticons.
@@ -289,6 +328,29 @@ def _access_for(item_type: str):
     return _ACCESS_BY_TYPE.get(item_type)
 
 
+class RewardSpec(BaseModel):
+    """One reward on a task or quest: exactly one of skill_id / resource_id."""
+
+    skill_id: str | None = None
+    resource_id: str | None = None
+    amount: float
+
+
+def _set_rewards(target_id: str, rewards: list[RewardSpec]) -> list[dict]:
+    granted = RewardAccess.set_for_target(
+        target_id,
+        [
+            RewardFields(
+                skill_id=spec.skill_id,
+                resource_id=spec.resource_id,
+                amount=spec.amount,
+            )
+            for spec in rewards
+        ],
+    )
+    return compact_list(granted)
+
+
 # --- Task tools ---
 
 
@@ -303,12 +365,15 @@ async def create_task(
     energy: LevelType | None = None,
     threat_level: LevelType = "medium",
     size: int | None = None,
+    rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a single action. Tasks belong to quests (quest_id), never directly to quest lines.
     status: available / active / tracked / done / evaluated (default active).
-    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. threat_level: high / medium (default) / low."""
+    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. threat_level: high / medium (default) / low.
+    rewards: skill XP / resource amounts granted when the task is marked done — see the
+    gamification guidance for how to size them."""
     response_cache.invalidate()
-    return compact(
+    result = compact(
         TaskAccess.create(
             TaskFields(
                 title=title,
@@ -323,6 +388,12 @@ async def create_task(
             )
         )
     )
+    if rewards:
+        try:
+            result["rewards"] = _set_rewards(result["id"], rewards)
+        except ValueError as e:
+            result["rewards_error"] = f"Task created, but rewards were rejected: {e}"
+    return result
 
 
 # TODO: Make task list (and this tool) support finding tasks that were done earlier
@@ -383,11 +454,13 @@ async def create_quest(
     size: int | None = None,
     deadline: datetime | None = None,
     deadline_type: str | None = None,
+    rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a multi-step outcome. status is required — choose: available, active, tracked, or done.
-    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. deadline_type: hard or soft."""
+    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. deadline_type: hard or soft.
+    rewards: completion bonus granted when the quest is marked done, on top of its tasks' rewards."""
     response_cache.invalidate()
-    return compact(
+    result = compact(
         QuestAccess.create(
             QuestFields(
                 title=title,
@@ -400,6 +473,12 @@ async def create_quest(
             )
         )
     )
+    if rewards:
+        try:
+            result["rewards"] = _set_rewards(result["id"], rewards)
+        except ValueError as e:
+            result["rewards_error"] = f"Quest created, but rewards were rejected: {e}"
+    return result
 
 
 @agent.tool_plain
@@ -509,6 +588,193 @@ async def update_quest_line(
         ),
     )
     return compact(result) if result else None
+
+
+# --- Gamification tools ---
+
+
+def build_gamification_data() -> dict:
+    def skill_payload(skill) -> dict:
+        return {
+            "id": skill.id,
+            "title": skill.title,
+            "text": skill.text,
+            "xp": skill.xp,
+            **level_progress(skill.xp, SKILL_LEVEL_BASE),
+        }
+
+    skills_by_tree: dict[str | None, list] = {}
+    for skill in SkillAccess.list():
+        skills_by_tree.setdefault(skill.skill_tree_id, []).append(skill)
+
+    trees = []
+    for tree in SkillTreeAccess.list():
+        tree_skills = skills_by_tree.pop(tree.id, [])
+        total_xp = sum(s.xp for s in tree_skills)
+        trees.append(
+            {
+                "id": tree.id,
+                "title": tree.title,
+                "text": tree.text,
+                "total_xp": total_xp,
+                **level_progress(total_xp, TREE_LEVEL_BASE),
+                "skills": [skill_payload(s) for s in tree_skills],
+            }
+        )
+
+    orphan_skills = [
+        skill_payload(s) for skills in skills_by_tree.values() for s in skills
+    ]
+
+    resources = [
+        {
+            "id": r.id,
+            "title": r.title,
+            "text": r.text,
+            "amount": r.amount,
+            "regen_mode": r.regen_mode,
+            "regen_rate": r.regen_rate,
+            "default_amount": r.default_amount,
+            "last_regen_at": r.last_regen_at.isoformat() if r.last_regen_at else None,
+        }
+        for r in ResourceAccess.list()
+    ]
+
+    return {"skill_trees": trees, "orphan_skills": orphan_skills, "resources": resources}
+
+
+@agent.tool_plain
+async def create_skill_tree(title: str, text: str | None = None) -> dict:
+    """Create a skill tree — a collection that skills belong to. The tree's level is
+    computed from the total XP of its skills."""
+    response_cache.invalidate()
+    return compact(SkillTreeAccess.create(SkillTreeFields(title=title, text=text or "")))
+
+
+@agent.tool_plain
+async def create_skill(
+    title: str, skill_tree_id: str | None = None, text: str | None = None
+) -> dict:
+    """Create a skill. XP starts at 0 and only grows through rewards on completed
+    tasks/quests — there is no way to set XP directly."""
+    response_cache.invalidate()
+    return compact(
+        SkillAccess.create(
+            SkillFields(title=title, skill_tree_id=skill_tree_id, text=text or "")
+        )
+    )
+
+
+@agent.tool_plain
+async def update_skill(
+    skill_id: str,
+    title: str | None = None,
+    skill_tree_id: str | None = None,
+    text: str | None = None,
+) -> dict | None:
+    """Update a skill's title, text, or tree. XP cannot be edited — it only changes
+    through granted rewards."""
+    response_cache.invalidate()
+    result = SkillAccess.update(
+        skill_id, _patch(SkillFields, title=title, skill_tree_id=skill_tree_id, text=text)
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def create_resource(
+    title: str,
+    amount: float = 0,
+    regen_mode: RegenMode = "none",
+    regen_rate: float = 0,
+    default_amount: float | None = None,
+    text: str | None = None,
+) -> dict:
+    """Create a spendable resource. Optional automatic nightly adjustment via regen_mode:
+    'fixed' adds regen_rate per day (negative = decay; stops at default_amount if set),
+    'proportional' closes regen_rate (a fraction, e.g. 0.1) of the gap to default_amount per day."""
+    response_cache.invalidate()
+    return compact(
+        ResourceAccess.create(
+            ResourceFields(
+                title=title,
+                amount=amount,
+                regen_mode=regen_mode,
+                regen_rate=regen_rate,
+                default_amount=default_amount,
+                text=text or "",
+            )
+        )
+    )
+
+
+@agent.tool_plain
+async def update_resource(
+    resource_id: str,
+    title: str | None = None,
+    amount: float | None = None,
+    regen_mode: RegenMode | None = None,
+    regen_rate: float | None = None,
+    default_amount: float | None = None,
+    text: str | None = None,
+) -> dict | None:
+    """Update a resource's settings. Only set amount for setup or corrections the user
+    asked for — earning goes through rewards, spending through spend_resource.
+    (Fields cannot be cleared back to empty, only set to new values.)"""
+    response_cache.invalidate()
+    result = ResourceAccess.update(
+        resource_id,
+        _patch(
+            ResourceFields,
+            title=title,
+            amount=amount,
+            regen_mode=regen_mode,
+            regen_rate=regen_rate,
+            default_amount=default_amount,
+            text=text,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_gamification() -> dict:
+    """Overview of all skill trees (with computed levels and their skills' XP/levels)
+    and all resources with current amounts."""
+    return build_gamification_data()
+
+
+@agent.tool_plain
+async def spend_resource(resource_id: str, amount: float, reason: str) -> dict:
+    """Spend some of a resource on the user's behalf. Fails if the balance is
+    insufficient. reason is logged for the activity log."""
+    response_cache.invalidate()
+    try:
+        resource = ResourceAccess.spend(resource_id, amount)
+    except ValueError as e:
+        return {"error": str(e)}
+    LogEntryAccess.write(f"Spent {amount:g} {resource.title}", reason)
+    return compact(resource)
+
+
+@agent.tool_plain
+async def set_rewards(target_id: str, rewards: list[RewardSpec]) -> list[dict] | dict:
+    """Replace the pending rewards on a task or quest (target_id). Each reward names
+    exactly one skill_id or resource_id and an amount. Skill XP amounts must be positive;
+    resource amounts may be negative to represent a cost (balances clamp at 0). Rewards
+    are granted automatically when the item is marked done; already-granted rewards are
+    untouched. If the item is already done, the new rewards are granted immediately."""
+    response_cache.invalidate()
+    try:
+        return _set_rewards(target_id, rewards)
+    except ValueError as e:
+        return {"error": str(e)}
+
+
+@agent.tool_plain
+async def list_rewards(target_id: str) -> list[dict]:
+    """List the rewards attached to a task or quest, including whether each has been granted."""
+    return compact_list(RewardAccess.list_for_target(target_id))
 
 
 # --- Review tools ---
@@ -730,6 +996,13 @@ _TOOL_LABELS = {
     "update_gm_note": "GM note updated",
     "mark_reviewed": "Marked reviewed",
     "flag_for_review": "Flagged for review",
+    "create_skill_tree": "Skill tree created",
+    "create_skill": "Skill created",
+    "update_skill": "Skill updated",
+    "create_resource": "Resource created",
+    "update_resource": "Resource updated",
+    "spend_resource": "Resource spent",
+    "set_rewards": "Rewards set",
 }
 
 _ID_ARGS = {
@@ -741,6 +1014,9 @@ _ID_ARGS = {
     "item_type",
     "note_id",
     "target_id",
+    "skill_id",
+    "skill_tree_id",
+    "resource_id",
 }
 _SKIP_FIELDS = {
     "id",
@@ -761,6 +1037,9 @@ _CREATE_TOOLS = {
     "create_subject",
     "create_inbox_item",
     "create_gm_note",
+    "create_skill_tree",
+    "create_skill",
+    "create_resource",
 }
 
 
@@ -1035,6 +1314,163 @@ async def trigger_ai_review() -> dict:
     """Manually trigger the nightly review job."""
     summary = await run_nightly_review(agent)
     return {"summary": summary}
+
+
+# --- Gamification ---
+
+
+@app.get("/gamification")
+async def gamification_data() -> dict:
+    return build_gamification_data()
+
+
+class SkillTreeRequest(BaseModel):
+    title: str
+    text: str = ""
+
+
+class SkillTreePatchRequest(BaseModel):
+    title: str | None = None
+    text: str | None = None
+
+
+@app.post("/skill-trees")
+async def create_skill_tree_endpoint(request: SkillTreeRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        SkillTreeAccess.create(SkillTreeFields(title=request.title, text=request.text))
+    )
+
+
+@app.patch("/skill-trees/{tree_id}")
+async def update_skill_tree_endpoint(
+    tree_id: str, request: SkillTreePatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = SkillTreeAccess.update(
+        tree_id, _patch(SkillTreeFields, title=request.title, text=request.text)
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Skill tree not found")
+    return compact(result)
+
+
+class SkillRequest(BaseModel):
+    title: str
+    skill_tree_id: str | None = None
+    text: str = ""
+
+
+class SkillPatchRequest(BaseModel):
+    title: str | None = None
+    skill_tree_id: str | None = None
+    text: str | None = None
+
+
+@app.post("/skills")
+async def create_skill_endpoint(request: SkillRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        SkillAccess.create(
+            SkillFields(
+                title=request.title,
+                skill_tree_id=request.skill_tree_id,
+                text=request.text,
+            )
+        )
+    )
+
+
+@app.patch("/skills/{skill_id}")
+async def update_skill_endpoint(skill_id: str, request: SkillPatchRequest) -> dict:
+    response_cache.invalidate()
+    result = SkillAccess.update(
+        skill_id,
+        _patch(
+            SkillFields,
+            title=request.title,
+            skill_tree_id=request.skill_tree_id,
+            text=request.text,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return compact(result)
+
+
+class ResourceRequest(BaseModel):
+    title: str
+    amount: float = 0
+    regen_mode: RegenMode = "none"
+    regen_rate: float = 0
+    default_amount: float | None = None
+    text: str = ""
+
+
+class ResourcePatchRequest(BaseModel):
+    title: str | None = None
+    amount: float | None = None
+    regen_mode: RegenMode | None = None
+    regen_rate: float | None = None
+    default_amount: float | None = None
+    text: str | None = None
+
+
+@app.post("/resources")
+async def create_resource_endpoint(request: ResourceRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        ResourceAccess.create(
+            ResourceFields(
+                title=request.title,
+                amount=request.amount,
+                regen_mode=request.regen_mode,
+                regen_rate=request.regen_rate,
+                default_amount=request.default_amount,
+                text=request.text,
+            )
+        )
+    )
+
+
+@app.patch("/resources/{resource_id}")
+async def update_resource_endpoint(
+    resource_id: str, request: ResourcePatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = ResourceAccess.update(
+        resource_id,
+        _patch(
+            ResourceFields,
+            title=request.title,
+            amount=request.amount,
+            regen_mode=request.regen_mode,
+            regen_rate=request.regen_rate,
+            default_amount=request.default_amount,
+            text=request.text,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    return compact(result)
+
+
+class SpendRequest(BaseModel):
+    amount: float
+    reason: str | None = None
+
+
+@app.post("/resources/{resource_id}/spend")
+async def spend_resource_endpoint(resource_id: str, request: SpendRequest) -> dict:
+    response_cache.invalidate()
+    try:
+        resource = ResourceAccess.spend(resource_id, request.amount)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    LogEntryAccess.write(
+        f"Spent {request.amount:g} {resource.title}", request.reason or ""
+    )
+    return compact(resource)
 
 
 @app.get("/ai-calls")

@@ -1,12 +1,22 @@
 from __future__ import annotations
+import logging
 from datetime import date, timedelta
 
 from sqlmodel import col
 
+from cache import response_cache
 from models import GMNote, GMNoteFields, TaskFields, InboxItemFields
-from dataaccess import TaskAccess, GMNoteAccess, InboxAccess, AICallAccess
+from dataaccess import (
+    TaskAccess,
+    GMNoteAccess,
+    InboxAccess,
+    AICallAccess,
+    ResourceAccess,
+)
 
 REGULAR_CHECKIN_DAYS = 14
+
+logger = logging.getLogger("huginn")
 
 
 def _format_task(task) -> str:
@@ -29,8 +39,16 @@ async def run_nightly_review(agent) -> str:
     """Run the nightly GM-note-driven review job. Returns a summary written to the inbox."""
     today = date.today()
 
+    # 0) Resource decay/replenishment — before the AI step so an AI failure
+    # never skips it, and isolated so a regen failure never kills the review.
+    resource_adjustments: list[str] = []
+    try:
+        resource_adjustments = ResourceAccess.apply_daily_regen(today)
+    except Exception:
+        logger.exception("Resource regen failed during nightly review")
+
     # 1) Done-but-unevaluated tasks: find ones with a "mark_done" GM note
-    unevaluated = TaskAccess.list(status="unevaluated")
+    unevaluated = TaskAccess.list_unevaluated()
     notes_by_task: dict[str, list[GMNote]] = {}
     if unevaluated:
         for note in GMNoteAccess.list(
@@ -41,7 +59,7 @@ async def run_nightly_review(agent) -> str:
     tasks_with_notes = [t for t in unevaluated if t.id in notes_by_task]
 
     # 2) Unfinished tasks with a time-triggered GM note that is due
-    unfinished = TaskAccess.list_active()
+    unfinished = TaskAccess.list(status="unfinished")
     unfinished_by_id = {t.id: t for t in unfinished}
     due_notes = [
         n for n in GMNoteAccess.list_time_triggered() if n.target_id in unfinished_by_id
@@ -125,6 +143,11 @@ async def run_nightly_review(agent) -> str:
             )
 
     # 6) Post report to inbox
+    if resource_adjustments:
+        report += "\n\n## Resource adjustments\n" + "\n".join(
+            f"- {line}" for line in resource_adjustments
+        )
     InboxAccess.create(InboxItemFields(text=f"# AI Review — {today}\n\n{report}"))
+    response_cache.invalidate()
 
     return report

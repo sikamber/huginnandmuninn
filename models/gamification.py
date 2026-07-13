@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from uuid import uuid4
+
+from sqlalchemy import String
+from sqlmodel import Field
+
+from models.base_models import ItemFields
+from gamification import RegenMode
+
+
+class SkillTreeFields(ItemFields):
+    pass
+
+
+class SkillTree(SkillTreeFields, table=True):
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+
+
+class SkillFields(ItemFields):
+    skill_tree_id: str | None = Field(default=None, foreign_key="skilltree.id")
+    xp: int = Field(default=0, description="Only changes through granted rewards")
+
+
+class Skill(SkillFields, table=True):
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+
+
+class ResourceFields(ItemFields):
+    amount: float = 0
+    regen_mode: RegenMode = Field(
+        default="none",
+        sa_type=String,
+        description="Automatic nightly adjustment: fixed rate/day, or proportional to the gap from default_amount",
+    )
+    regen_rate: float = Field(
+        default=0,
+        description="fixed: amount added per day (negative = decay). proportional: fraction of the gap to default_amount closed per day",
+    )
+    default_amount: float | None = Field(
+        default=None, description="Setpoint that automatic adjustment moves toward"
+    )
+    last_regen_at: date | None = Field(
+        default=None, description="Last day automatic adjustment was applied"
+    )
+
+
+class Resource(ResourceFields, table=True):
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+
+
+class RewardFields(ItemFields):
+    target_id: str | None = Field(
+        default=None, description="Task or quest this reward is attached to"
+    )
+    skill_id: str | None = Field(default=None, foreign_key="skill.id")
+    resource_id: str | None = Field(default=None, foreign_key="resource.id")
+    amount: float = 0
+    granted_at: datetime | None = Field(
+        default=None, description="Set once granted — grants never apply twice"
+    )
+
+
+class Reward(RewardFields, table=True):
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
