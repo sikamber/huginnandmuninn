@@ -9,13 +9,10 @@
 ## User review without text
 
 from __future__ import annotations
-from models import Task, Quest, QuestLine
 from dataaccess import (
     TaskAccess,
     QuestAccess,
     QuestLineAccess,
-    GMNoteAccess,
-    InboxAccess,
 )
 
 UNEVALUATED_ITEMS_PROMPT = """

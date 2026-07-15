@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from uuid import uuid4
-
 from sqlalchemy import Column
 from sqlalchemy import JSON
 from sqlmodel import Field
@@ -17,4 +15,4 @@ class TaskFields(ActionableFields):
 
 
 class Task(TaskFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass

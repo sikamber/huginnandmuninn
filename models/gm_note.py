@@ -1,7 +1,6 @@
 from __future__ import annotations
 from datetime import date
 from typing import Literal
-from uuid import uuid4
 from sqlalchemy import String
 from sqlmodel import Field
 
@@ -20,4 +19,5 @@ class GMNoteFields(ItemFields):
 
 
 class GMNote(GMNoteFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    # Narrowed: rows always have a target; nullable on the fields model only for patch construction
+    target_id: str  # pyright: ignore[reportIncompatibleVariableOverride, reportGeneralTypeIssues]

@@ -1,5 +1,6 @@
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
+from uuid import uuid4
 from sqlalchemy import String
 from sqlmodel import SQLModel, Field
 
@@ -9,7 +10,7 @@ StatusType = Literal["available", "active", "tracked", "done", "evaluated"]
 
 
 class ItemFields(SQLModel):
-    id: str | None = None
+    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
     title: str = ""
     text: str = ""
     created_at: datetime = Field(default_factory=datetime.now)

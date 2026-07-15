@@ -39,9 +39,7 @@ class ItemAccess[M: ItemFields, F: ItemFields]:
 
     @classmethod
     def list_by_id(cls, *args, **kwargs) -> dict[str, M]:
-        return {
-            item.id: item for item in cls.list(*args, **kwargs) if item.id is not None
-        }
+        return {item.id: item for item in cls.list(*args, **kwargs)}
 
     @classmethod
     def _process_update_fields(cls, fields: dict[str, Any], db_item: M) -> None:
@@ -78,6 +76,11 @@ class ItemAccess[M: ItemFields, F: ItemFields]:
             return db_item
 
 
+type StatusFilterType = (
+    StatusType | Literal["finished", "unfinished"] | list[StatusType] | None
+)
+
+
 class ActionableAccess[M: ActionableFields, F: ActionableFields](
     ItemAccess[M, F], abstract=True
 ):
@@ -111,10 +114,7 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
     def list(
         cls,
         *filters: SQLColumnExpression[bool],
-        status: StatusType
-        | Literal["finished", "unfinished"]
-        | list[StatusType]
-        | None = None,
+        status: StatusFilterType = None,
         notstatus: StatusType | None = None,
     ) -> list[M]:
         if status == "finished":

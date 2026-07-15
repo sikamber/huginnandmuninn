@@ -1,11 +1,14 @@
 from __future__ import annotations
+
+## from os import times_result
 from typing import Any, Literal
-from datetime import date, datetime
+from datetime import datetime
 from sqlalchemy import SQLColumnExpression
 from sqlmodel import col
 
 from models import Task, TaskFields, Quest, GMNote
-from dataaccess.base_access import ActionableAccess
+from dataaccess.base_access import ActionableAccess, StatusFilterType
+from models.base_models import StatusType
 
 
 class TaskAccess(ActionableAccess[Task, TaskFields]):
@@ -38,11 +41,16 @@ class TaskAccess(ActionableAccess[Task, TaskFields]):
 
     @classmethod
     def list(
-        cls, *filters: SQLColumnExpression[bool], quest_id: str | None = None, **kwargs
-    ) -> list[db_model]:
+        cls,
+        *filters: SQLColumnExpression[bool],
+        quest_id: str | None = None,
+        status: StatusFilterType = None,
+        notstatus: StatusType | None = None,
+        **kwargs,
+    ) -> list[Task]:
         if quest_id is not None:
             filters = (*filters, (col(cls.db_model.quest_id) == quest_id))
-        return super().list(*filters, **kwargs)
+        return super().list(*filters, status=status, notstatus=notstatus, **kwargs)
 
     @classmethod
     def list_unevaluated(cls):

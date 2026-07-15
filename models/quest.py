@@ -1,5 +1,4 @@
 from __future__ import annotations
-from uuid import uuid4
 from sqlmodel import Field
 from models.base_models import ActionableFields
 
@@ -9,7 +8,7 @@ class QuestLineFields(ActionableFields):
 
 
 class QuestLine(QuestLineFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass
 
 
 class QuestFields(QuestLineFields):
@@ -17,4 +16,4 @@ class QuestFields(QuestLineFields):
 
 
 class Quest(QuestFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass

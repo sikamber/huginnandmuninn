@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from uuid import uuid4
 
 from sqlalchemy import String
 from sqlmodel import Field
@@ -15,7 +14,7 @@ class SkillTreeFields(ItemFields):
 
 
 class SkillTree(SkillTreeFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass
 
 
 class SkillFields(ItemFields):
@@ -24,7 +23,7 @@ class SkillFields(ItemFields):
 
 
 class Skill(SkillFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass
 
 
 class ResourceFields(ItemFields):
@@ -47,7 +46,7 @@ class ResourceFields(ItemFields):
 
 
 class Resource(ResourceFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass
 
 
 class RewardFields(ItemFields):
@@ -63,4 +62,4 @@ class RewardFields(ItemFields):
 
 
 class Reward(RewardFields, table=True):
-    id: str = Field(default_factory=lambda: str(uuid4()), primary_key=True)
+    pass
