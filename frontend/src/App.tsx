@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { ReactQueryDevtools } from "@tanstack/react-query-devtools"
+import type { Mode, Energy } from "./components/sidebar"
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import Sidebar from "./components/sidebar";
 
-type Mode = "inbox" | "review" | "quests" | "dashboard" | "progress" | "ai_calls";
-type Energy = "low" | "medium" | "high";
 
 interface TaskData {
   id: string;
@@ -127,16 +129,7 @@ interface AiMessage {
   historyContent?: string;
 }
 
-const MODES: { id: Mode; label: string }[] = [
-  { id: "inbox", label: "Inbox" },
-  { id: "review", label: "Review" },
-  { id: "quests", label: "Quests" },
-  { id: "dashboard", label: "Dashboard" },
-  { id: "progress", label: "Progress" },
-  { id: "ai_calls", label: "AI Calls" },
-];
 
-const ENERGY_LEVELS: Energy[] = ["low", "medium", "high"];
 
 // ---- Chip helpers ----------------------------------------------------------
 
@@ -155,9 +148,9 @@ function ThreatChip({ level }: { level: string }) {
 }
 
 const BATTERY_COLOR: Record<string, string> = {
-  low:    "#3b82f6",
+  low: "#3b82f6",
   medium: "#f59e0b",
-  high:   "#ef4444",
+  high: "#ef4444",
 };
 const BATTERY_FILL: Record<string, number> = { low: 1, medium: 2, high: 3 };
 
@@ -181,8 +174,8 @@ function DueChip({ days }: { days: number }) {
   const [bg, text, border] = days <= 0
     ? ["var(--c-chip-danger-bg)", "var(--c-chip-danger-text)", "var(--c-chip-danger-border)"]
     : days <= 3
-    ? ["var(--c-chip-warn-bg)", "var(--c-chip-warn-text)", "var(--c-chip-warn-border)"]
-    : ["var(--c-chip-neutral-bg)", "var(--c-chip-neutral-text)", "var(--c-chip-neutral-border)"];
+      ? ["var(--c-chip-warn-bg)", "var(--c-chip-warn-text)", "var(--c-chip-warn-border)"]
+      : ["var(--c-chip-neutral-bg)", "var(--c-chip-neutral-text)", "var(--c-chip-neutral-border)"];
   return (
     <span style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem", borderRadius: 4, marginLeft: "0.3rem", background: bg, color: text, border: `1px solid ${border}` }}>
       {label}
@@ -281,20 +274,20 @@ function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
     const history = fresh
       ? []
       : messages.reduce<{ role: string; content: string }[]>((acc, m, i, arr) => {
-          if (m.role === "tool") return acc;
-          if (m.role === "assistant") {
-            // Merge any preceding tool events into the assistant message for context
-            const toolsBefore: string[] = [];
-            for (let j = i - 1; j >= 0 && arr[j].role === "tool"; j--) {
-              toolsBefore.unshift(arr[j].content);
-            }
-            const content = toolsBefore.length > 0
-              ? `[Tool calls: ${toolsBefore.join("; ")}]\n\n${m.content}`
-              : m.content;
-            return [...acc, { role: m.role, content }];
+        if (m.role === "tool") return acc;
+        if (m.role === "assistant") {
+          // Merge any preceding tool events into the assistant message for context
+          const toolsBefore: string[] = [];
+          for (let j = i - 1; j >= 0 && arr[j].role === "tool"; j--) {
+            toolsBefore.unshift(arr[j].content);
           }
-          return [...acc, { role: m.role, content: m.content }];
-        }, []);
+          const content = toolsBefore.length > 0
+            ? `[Tool calls: ${toolsBefore.join("; ")}]\n\n${m.content}`
+            : m.content;
+          return [...acc, { role: m.role, content }];
+        }
+        return [...acc, { role: m.role, content: m.content }];
+      }, []);
 
     if (fresh) setMessages([]);
 
@@ -866,42 +859,6 @@ function AICalls() {
 
 // ---- AI Review button ------------------------------------------------------
 
-function AiReviewButton() {
-  const [status, setStatus] = useState<"idle" | "running" | "done" | "error">("idle");
-
-  async function run() {
-    if (status === "running") return;
-    setStatus("running");
-    try {
-      await fetch("/jobs/ai-review", { method: "POST" });
-      setStatus("done");
-      setTimeout(() => setStatus("idle"), 3000);
-    } catch {
-      setStatus("error");
-      setTimeout(() => setStatus("idle"), 3000);
-    }
-  }
-
-  const label = { idle: "AI Review", running: "Running…", done: "Done", error: "Error" }[status];
-
-  return (
-    <button
-      onClick={run}
-      disabled={status === "running"}
-      style={{
-        padding: "0.2rem 0.6rem",
-        fontSize: "0.8rem",
-        borderRadius: 4,
-        cursor: status === "running" ? "default" : "pointer",
-        background: status === "done" ? "#10b981" : status === "error" ? "#ef4444" : "var(--c-bg-muted)",
-        color: status === "done" || status === "error" ? "white" : "var(--c-text-secondary)",
-        border: "1px solid var(--c-border)",
-      }}
-    >
-      {label}
-    </button>
-  );
-}
 
 // ---- Progress (gamification POC) -------------------------------------------
 
@@ -1121,86 +1078,49 @@ function ProgressPage({ energy }: { energy: Energy | null }) {
 
 // ---- App shell -------------------------------------------------------------
 
+
+const queryClient = new QueryClient()
+
 export default function App() {
   const [mode, setMode] = useState<Mode>("inbox");
-  const [energy, setEnergy] = useState<Energy | null>(null);
+  const [energy, setEnergy] = useState<Energy>("high");
 
-  function toggleEnergy(e: Energy) {
-    setEnergy((prev) => (prev === e ? null : e));
-  }
 
   return (
-    <div style={{ maxWidth: 700, margin: "0 auto", padding: "1rem", fontFamily: "sans-serif" }}>
-      {/* header */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
-        <h1 style={{ margin: 0, fontSize: "1.4rem", color: "var(--c-text-primary)" }}>Muninn</h1>
-        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-          <AiReviewButton />
-          <div style={{ width: 1, height: 16, background: "var(--c-border)" }} />
-          <div style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
-            <span style={{ fontSize: "0.8rem", color: "var(--c-text-muted)", marginRight: "0.25rem" }}>Energy:</span>
-            {ENERGY_LEVELS.map((e) => (
-              <button
-                key={e}
-                onClick={() => toggleEnergy(e)}
-                style={{
-                  padding: "0.2rem 0.5rem",
-                  fontSize: "0.8rem",
-                  background: energy === e ? "#0070f3" : "var(--c-btn-inactive-bg)",
-                  color: energy === e ? "white" : "var(--c-btn-inactive-text)",
-                  border: "none",
-                  borderRadius: 4,
-                  cursor: "pointer",
-                }}
-              >
-                {e}
-              </button>
-            ))}
+    <QueryClientProvider client={queryClient}>
+      <div className="flex min-h-screen bg-gray-900 text-gray-100">
+        <Sidebar mode={mode} onModeChange={setMode} energy={energy} onToggleEnergy={setEnergy} />
+
+        <div className="max-w-2xl mx-auto p-4 font-sans">
+          {/* header */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+            <h1 style={{ margin: 0, fontSize: "1.4rem", color: "var(--c-text-primary)" }}>Muninn</h1>
+            <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+            </div>
+          </div>
+
+
+          <div style={{ display: mode === "inbox" ? "block" : "none" }}>
+            <InboxPage />
+          </div>
+          <div style={{ display: mode === "review" ? "block" : "none" }}>
+            <ReviewPage energy={energy} />
+          </div>
+          <div style={{ display: mode === "dashboard" ? "block" : "none" }}>
+            <Dashboard energy={energy} />
+          </div>
+          <div style={{ display: mode === "quests" ? "block" : "none" }}>
+            <Quests energy={energy} />
+          </div>
+          <div style={{ display: mode === "progress" ? "block" : "none" }}>
+            <ProgressPage energy={energy} />
+          </div>
+          <div style={{ display: mode === "ai_calls" ? "block" : "none" }}>
+            <AICalls />
           </div>
         </div>
       </div>
-
-      {/* mode tabs */}
-      <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1.5rem" }}>
-        {MODES.map((m) => (
-          <button
-            key={m.id}
-            onClick={() => setMode(m.id)}
-            style={{
-              flex: 1,
-              padding: "0.5rem",
-              background: mode === m.id ? "#0070f3" : "var(--c-btn-inactive-bg)",
-              color: mode === m.id ? "white" : "var(--c-btn-inactive-text)",
-              border: "none",
-              borderRadius: 6,
-              cursor: "pointer",
-              fontWeight: mode === m.id ? "bold" : "normal",
-              fontSize: "0.9rem",
-            }}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      <div style={{ display: mode === "inbox" ? "block" : "none" }}>
-        <InboxPage />
-      </div>
-      <div style={{ display: mode === "review" ? "block" : "none" }}>
-        <ReviewPage energy={energy} />
-      </div>
-      <div style={{ display: mode === "dashboard" ? "block" : "none" }}>
-        <Dashboard energy={energy} />
-      </div>
-      <div style={{ display: mode === "quests" ? "block" : "none" }}>
-        <Quests energy={energy} />
-      </div>
-      <div style={{ display: mode === "progress" ? "block" : "none" }}>
-        <ProgressPage energy={energy} />
-      </div>
-      <div style={{ display: mode === "ai_calls" ? "block" : "none" }}>
-        <AICalls />
-      </div>
-    </div>
+      {import.meta.env.DEV && <ReactQueryDevtools />}
+    </QueryClientProvider>
   );
 }

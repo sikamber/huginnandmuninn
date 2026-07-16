@@ -1,25 +1,29 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
+const backendTarget = "http://backend:8000"
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   server: {
+    host: true,
     proxy: {
-      "/chat": "http://localhost:8000",
-      "/inbox": "http://localhost:8000",
-      "/initial": "http://localhost:8000",
-      "/dashboard": "http://localhost:8000",
-      "/tasks": "http://localhost:8000",
-      "/review": "http://localhost:8000",
-      "/log-entries": "http://localhost:8000",
-      "/quests": "http://localhost:8000",
-      "/ai-calls": "http://localhost:8000",
-      "/jobs": "http://localhost:8000",
-      "/gamification": "http://localhost:8000",
-      "/skill-trees": "http://localhost:8000",
-      "/skills": "http://localhost:8000",
-      "/resources": "http://localhost:8000",
+      "/chat": backendTarget,
+      "/inbox": backendTarget,
+      "/initial": backendTarget,
+      "/dashboard": backendTarget,
+      "/tasks": backendTarget,
+      "/review": backendTarget,
+      "/log-entries": backendTarget,
+      "/quests": backendTarget,
+      "/ai-calls": backendTarget,
+      "/jobs": backendTarget,
+      "/gamification": backendTarget,
+      "/skill-trees": backendTarget,
+      "/skills": backendTarget,
+      "/resources": backendTarget,
     },
   },
 })
