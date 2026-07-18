@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import Any, ClassVar, cast, Literal
-from datetime import datetime
-from sqlalchemy import SQLColumnExpression
+from datetime import datetime, timedelta
+from sqlalchemy import SQLColumnExpression, and_, or_
 from sqlmodel import SQLModel, Session, select, col
 from database import engine
 from models import ItemFields, ActionableFields
@@ -85,6 +85,27 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
     ItemAccess[M, F], abstract=True
 ):
     @classmethod
+    def create(cls, item_fields: F) -> M:
+        if (
+            item_fields.status in ("done", "evaluated")
+            and item_fields.completed_at is None
+        ):
+            item_fields = item_fields.model_copy(
+                update={"completed_at": datetime.now()}
+            )
+        return super().create(item_fields)
+
+    @classmethod
+    def _process_update_fields(cls, fields: dict[str, Any], db_item: M) -> None:
+        """Stamp completed_at once when status moves to done/evaluated."""
+        if (
+            fields.get("status") in ("done", "evaluated")
+            and "completed_at" not in fields
+            and db_item.completed_at is None
+        ):
+            fields["completed_at"] = datetime.now()
+
+    @classmethod
     def update(cls, item_id: str, fields: F) -> M | None:
         result = super().update(item_id, fields)
         if result and result.status in ("done", "evaluated"):
@@ -116,15 +137,32 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
         *filters: SQLColumnExpression[bool],
         status: StatusFilterType = None,
         notstatus: StatusType | None = None,
+        recent_completed_days: int | None = None,
     ) -> list[M]:
         if status == "finished":
             status = ["done", "evaluated"]
         if status == "unfinished":
             status = ["active", "available", "tracked"]
+        status_filter: SQLColumnExpression[bool] | None = None
         if isinstance(status, str):
-            filters = (*filters, (col(cls.db_model.status) == status))
+            status_filter = col(cls.db_model.status) == status
         if isinstance(status, list):
-            filters = (*filters, col(cls.db_model.status).in_(status))
+            status_filter = col(cls.db_model.status).in_(status)
+
+        if recent_completed_days is not None:
+            cutoff = datetime.now() - timedelta(days=recent_completed_days)
+            recently_completed = and_(
+                col(cls.db_model.status).in_(["done", "evaluated"]),
+                col(cls.db_model.completed_at) >= cutoff,
+            )
+            status_filter = (
+                or_(status_filter, recently_completed)
+                if status_filter is not None
+                else recently_completed
+            )
+
+        if status_filter is not None:
+            filters = (*filters, status_filter)
         if notstatus is not None:
             filters = (*filters, col(cls.db_model.status) != notstatus)
         return super().list(*filters)

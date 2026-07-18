@@ -30,7 +30,6 @@ class QuestLineAccess(ActionableAccess[QuestLine, QuestLineFields]):
         lines.extend(
             [
                 f"deadline: {quest_line.deadline}",
-                f"deadline_type: {quest_line.deadline_type}",
                 f"energy: {quest_line.energy}",
                 f"last user review: {quest_line.last_user_review}",
             ]
@@ -127,7 +126,6 @@ class QuestAccess(ActionableAccess[Quest, QuestFields]):
         lines.extend(
             [
                 f"deadline: {quest.deadline}",
-                f"deadline_type: {quest.deadline_type}",
                 f"energy: {quest.energy}",
                 f"size: {quest.size}",
                 f"last user review: {quest.last_user_review}",

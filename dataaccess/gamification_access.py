@@ -33,6 +33,19 @@ class ResourceAccess(ItemAccess[Resource, ResourceFields]):
     fields_model = ResourceFields
 
     @classmethod
+    def list(
+        cls,
+        *filters,
+        active: bool | None = None,
+        resource_group: str | None = None,
+    ) -> list[Resource]:
+        if active is not None:
+            filters = (*filters, col(cls.db_model.active) == active)
+        if resource_group is not None:
+            filters = (*filters, col(cls.db_model.resource_group) == resource_group)
+        return super().list(*filters)
+
+    @classmethod
     def spend(cls, resource_id: str, amount: float) -> Resource:
         if amount <= 0:
             raise ValueError("Spend amount must be positive")

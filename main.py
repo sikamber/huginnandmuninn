@@ -97,104 +97,6 @@ app = FastAPI(lifespan=lifespan)
 agent = Agent("anthropic:claude-sonnet-4-6")
 
 
-ENERGY_ORDER = {"low": 0, "medium": 1, "high": 2}
-
-
-def _within_energy(item_energy: str | None, max_energy: str | None) -> bool:
-    if max_energy is None or item_energy is None:
-        return True
-    return ENERGY_ORDER.get(item_energy, 0) <= ENERGY_ORDER.get(max_energy, 2)
-
-
-def build_quest_data(
-    energy_level: str | None = None, status_filter: str = "tracked"
-) -> dict:
-    today = date.today()
-    now = datetime.now()
-    all_qls = QuestLineAccess.list()
-    all_quests = QuestAccess.list()
-    all_tasks = TaskAccess.list()
-
-    filtered_qls = [
-        ql
-        for ql in all_qls
-        if ql.status == status_filter and _within_energy(ql.energy, energy_level)
-    ]
-    filtered_quests = [
-        q
-        for q in all_quests
-        if q.status == status_filter and _within_energy(q.energy, energy_level)
-    ]
-    filtered_ql_ids = {ql.id for ql in filtered_qls}
-
-    hidden = sum(
-        1 for i in all_qls + all_quests if not _within_energy(i.energy, energy_level)
-    )
-    deferred = sum(
-        1 for i in all_qls + all_quests if i.defer_until and i.defer_until > now
-    )
-
-    tasks_by_quest: dict[str, list] = {}
-    questless_tasks = []
-    for t in all_tasks:
-        if (
-            t.status not in ("done", "evaluated")
-            and _within_energy(t.energy, energy_level)
-            and not (t.defer_until and t.defer_until > now)
-        ):
-            if t.quest_id:
-                tasks_by_quest.setdefault(t.quest_id, []).append(t)
-            else:
-                questless_tasks.append(t)
-
-    def _task_dict(t) -> dict:
-        d: dict = {"id": t.id, "title": t.title, "threat_level": t.threat_level}
-        if t.energy:
-            d["energy"] = t.energy
-        if t.deadline:
-            d["due_days"] = (t.deadline.date() - today).days
-        return d
-
-    def _quest_dict(q) -> dict:
-        return {
-            "id": q.id,
-            "title": q.title,
-            "status": q.status,
-            "tasks": [_task_dict(t) for t in tasks_by_quest.get(q.id, [])],
-        }
-
-    quest_lines_data = []
-    for ql in filtered_qls:
-        ql_quests = [
-            q
-            for q in all_quests
-            if q.quest_line_id == ql.id
-            and q.status != "done"
-            and _within_energy(q.energy, energy_level)
-        ]
-        quest_lines_data.append(
-            {
-                "id": ql.id,
-                "title": ql.title,
-                "quests": [_quest_dict(q) for q in ql_quests],
-            }
-        )
-
-    standalone = [
-        _quest_dict(q)
-        for q in filtered_quests
-        if q.quest_line_id not in filtered_ql_ids
-    ]
-
-    return {
-        "quest_lines": quest_lines_data,
-        "standalone_quests": standalone,
-        "questless_tasks": [_task_dict(t) for t in questless_tasks],
-        "hidden": hidden,
-        "deferred": deferred,
-    }
-
-
 @agent.system_prompt
 def static_prompt() -> str:
     return """You are a personal assistant that helps the user manage their work.
@@ -215,7 +117,6 @@ def static_prompt() -> str:
 These fields apply to tasks, quests, AND quest lines unless noted:
 - `text`: description / static notes about the item
 - `deadline`: userfacing deadline (date and time)
-- `deadline_type` (quests and quest lines only): hard (must happen by deadline) or soft (would like to by deadline). Tasks have no deadline_type — any task deadline is treated as significant.
 - `defer_until`: hide from radar/quest overview until this date
 - `energy`: low / medium / high — context needed to engage with this item
 - `threat_level` (tasks and inbox items): high / medium (default) / low — urgency/importance. Inbox items starting with "!" are automatically high priority, "!!" critical.
@@ -453,11 +354,10 @@ async def create_quest(
     quest_line_id: str | None = None,
     size: int | None = None,
     deadline: datetime | None = None,
-    deadline_type: str | None = None,
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a multi-step outcome. status is required — choose: available, active, tracked, or done.
-    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. deadline_type: hard or soft.
+    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21.
     rewards: completion bonus granted when the quest is marked done, on top of its tasks' rewards."""
     response_cache.invalidate()
     result = compact(
@@ -469,7 +369,6 @@ async def create_quest(
                 quest_line_id=quest_line_id,
                 size=size,
                 deadline=deadline,
-                deadline_type=deadline_type,
             )
         )
     )
@@ -497,7 +396,6 @@ async def update_quest(
     status: str | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
-    deadline_type: str | None = None,
     defer_until: datetime | None = None,
     energy: str | None = None,
     size: int | None = None,
@@ -513,7 +411,6 @@ async def update_quest(
             status=status,
             text=text,
             deadline=deadline,
-            deadline_type=deadline_type,
             defer_until=defer_until,
             energy=energy,
             size=size,
@@ -532,7 +429,6 @@ async def create_quest_line(
     status: StatusType,
     text: str | None = None,
     deadline: datetime | None = None,
-    deadline_type: str | None = None,
 ) -> dict:
     """Create a long-running project. status is required — choose: available, active, tracked, or done."""
     response_cache.invalidate()
@@ -543,7 +439,6 @@ async def create_quest_line(
                 text=text or "",
                 status=status,
                 deadline=deadline,
-                deadline_type=deadline_type,
             )
         )
     )
@@ -566,7 +461,6 @@ async def update_quest_line(
     status: str | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
-    deadline_type: str | None = None,
     defer_until: datetime | None = None,
     energy: str | None = None,
     size: int | None = None,
@@ -581,7 +475,6 @@ async def update_quest_line(
             status=status,
             text=text,
             deadline=deadline,
-            deadline_type=deadline_type,
             defer_until=defer_until,
             energy=energy,
             size=size,
@@ -685,6 +578,8 @@ async def update_skill(
 async def create_resource(
     title: str,
     amount: float = 0,
+    active: bool = True,
+    resource_group: str | None = None,
     regen_mode: RegenMode = "none",
     regen_rate: float = 0,
     default_amount: float | None = None,
@@ -699,6 +594,8 @@ async def create_resource(
             ResourceFields(
                 title=title,
                 amount=amount,
+                active=active,
+                resource_group=resource_group,
                 regen_mode=regen_mode,
                 regen_rate=regen_rate,
                 default_amount=default_amount,
@@ -713,6 +610,8 @@ async def update_resource(
     resource_id: str,
     title: str | None = None,
     amount: float | None = None,
+    active: bool | None = None,
+    resource_group: str | None = None,
     regen_mode: RegenMode | None = None,
     regen_rate: float | None = None,
     default_amount: float | None = None,
@@ -728,6 +627,8 @@ async def update_resource(
             ResourceFields,
             title=title,
             amount=amount,
+            active=active,
+            resource_group=resource_group,
             regen_mode=regen_mode,
             regen_rate=regen_rate,
             default_amount=default_amount,
@@ -1253,9 +1154,27 @@ class InitialRequest(BaseModel):
     energy_level: str | None = None
 
 
-@app.get("/quests")
-async def quests_data(energy: str | None = None, status: str = "tracked") -> dict:
-    return build_quest_data(energy, status)
+@app.get("/actionables")
+async def actionables_data(
+    status: str = "unfinished", recent_completed_days: int | None = 30
+) -> dict:
+    return {
+        "quest_lines": compact_list(
+            QuestLineAccess.list(
+                status=status, recent_completed_days=recent_completed_days
+            )
+        ),
+        "quests": compact_list(
+            QuestAccess.list(
+                status=status, recent_completed_days=recent_completed_days
+            )
+        ),
+        "tasks": compact_list(
+            TaskAccess.list(
+                status=status, recent_completed_days=recent_completed_days
+            )
+        ),
+    }
 
 
 @app.post("/chat")
@@ -1401,6 +1320,8 @@ async def update_skill_endpoint(skill_id: str, request: SkillPatchRequest) -> di
 class ResourceRequest(BaseModel):
     title: str
     amount: float = 0
+    active: bool = True
+    resource_group: str | None = None
     regen_mode: RegenMode = "none"
     regen_rate: float = 0
     default_amount: float | None = None
@@ -1410,10 +1331,23 @@ class ResourceRequest(BaseModel):
 class ResourcePatchRequest(BaseModel):
     title: str | None = None
     amount: float | None = None
+    active: bool | None = None
+    resource_group: str | None = None
     regen_mode: RegenMode | None = None
     regen_rate: float | None = None
     default_amount: float | None = None
     text: str | None = None
+
+
+@app.get("/resources")
+async def resources_data(
+    active: bool | None = True, resource_group: str | None = None
+) -> dict:
+    return {
+        "resources": compact_list(
+            ResourceAccess.list(active=active, resource_group=resource_group)
+        )
+    }
 
 
 @app.post("/resources")
@@ -1424,6 +1358,8 @@ async def create_resource_endpoint(request: ResourceRequest) -> dict:
             ResourceFields(
                 title=request.title,
                 amount=request.amount,
+                active=request.active,
+                resource_group=request.resource_group,
                 regen_mode=request.regen_mode,
                 regen_rate=request.regen_rate,
                 default_amount=request.default_amount,
@@ -1444,6 +1380,8 @@ async def update_resource_endpoint(
             ResourceFields,
             title=request.title,
             amount=request.amount,
+            active=request.active,
+            resource_group=request.resource_group,
             regen_mode=request.regen_mode,
             regen_rate=request.regen_rate,
             default_amount=request.default_amount,

@@ -28,6 +28,10 @@ class Skill(SkillFields, table=True):
 
 class ResourceFields(ItemFields):
     amount: float = 0
+    active: bool = Field(default=True, description="Whether this resource is currently in use")
+    resource_group: str | None = Field(
+        default=None, description="Optional label for grouping related resources"
+    )
     regen_mode: RegenMode = Field(
         default="none",
         sa_type=String,

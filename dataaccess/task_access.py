@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 ## from os import times_result
-from typing import Any, Literal
-from datetime import datetime
+from typing import Literal
 from sqlalchemy import SQLColumnExpression
 from sqlmodel import col
 
@@ -14,30 +13,6 @@ from models.base_models import StatusType
 class TaskAccess(ActionableAccess[Task, TaskFields]):
     db_model = Task
     fields_model = TaskFields
-
-    @classmethod
-    def create(cls, item_fields: TaskFields) -> Task:
-        if (
-            item_fields.status in ("done", "evaluated")
-            and item_fields.completed_at is None
-        ):
-            item_fields = item_fields.model_copy(
-                update={"completed_at": datetime.now()}
-            )
-        return super().create(item_fields)
-
-    @classmethod
-    def _process_update_fields(cls, fields: dict[str, Any], db_item: Task) -> None:
-        """
-        Add to (inherited) update flow:
-        If task is marked completed, set 'completed_at'
-        """
-        if (
-            fields.get("status") in ("done", "evaluated")
-            and "completed_at" not in fields
-            and db_item.completed_at is None
-        ):
-            fields["completed_at"] = datetime.now()
 
     @classmethod
     def list(

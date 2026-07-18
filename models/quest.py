@@ -4,7 +4,7 @@ from models.base_models import ActionableFields
 
 
 class QuestLineFields(ActionableFields):
-    deadline_type: str | None = None
+    pass
 
 
 class QuestLine(QuestLineFields, table=True):
