@@ -1,0 +1,128 @@
+import { useState, useRef, useEffect } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { Energy } from "./sidebar"
+
+interface AiMessage {
+  role: "user" | "assistant" | "tool";
+  content: string;
+  historyContent?: string;
+}
+
+interface AiChatProps {
+  mode: string;
+  energy: Energy | null;
+  getContext?: () => string;
+  onRefresh?: () => void;
+}
+
+export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
+  const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  async function send(fresh: boolean) {
+    const text = input.trim();
+    if (!text || loading) return;
+    setInput("");
+
+    const isFirstInThread = fresh || messages.length === 0;
+    const contextPrefix = isFirstInThread && getContext ? getContext() : "";
+    const apiMessage = contextPrefix + text;
+
+    const history = fresh
+      ? []
+      : messages.reduce<{ role: string; content: string }[]>((acc, m, i, arr) => {
+        if (m.role === "tool") return acc;
+        if (m.role === "assistant") {
+          // Merge any preceding tool events into the assistant message for context
+          const toolsBefore: string[] = [];
+          for (let j = i - 1; j >= 0 && arr[j].role === "tool"; j--) {
+            toolsBefore.unshift(arr[j].content);
+          }
+          const content = toolsBefore.length > 0
+            ? `[Tool calls: ${toolsBefore.join("; ")}]\n\n${m.content}`
+            : m.content;
+          return [...acc, { role: m.role, content }];
+        }
+        return [...acc, { role: m.role, content: m.content }];
+      }, []);
+
+    if (fresh) setMessages([]);
+
+    setMessages(prev => [...prev, { role: "user", content: text }]);
+    setLoading(true);
+
+    try {
+      const { response, tool_events } = await fetch("/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: apiMessage, history, energy_level: energy, mode }),
+      }).then(r => r.json());
+
+      setMessages(prev => [
+        ...prev,
+        ...(tool_events ?? []).map((e: string) => ({ role: "tool" as const, content: e })),
+        { role: "assistant", content: response },
+      ]);
+      if (tool_events?.length > 0) onRefresh?.();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const hasMessages = messages.length > 0;
+
+  return (
+    <div style={{ marginTop: "1.25rem", borderTop: "1px solid var(--c-border)", paddingTop: "1rem" }}>
+      {hasMessages && (
+        <div style={{ marginBottom: "0.75rem" }}>
+          {messages.map((m, i) =>
+            m.role === "tool" ? (
+              <div key={i} style={{ marginBottom: "0.3rem" }}>
+                <span style={{ display: "inline-block", padding: "0.2rem 0.6rem", borderRadius: 4, background: "var(--c-tool-bg)", color: "var(--c-tool-color)", fontSize: "0.78rem", fontFamily: "monospace", borderLeft: "3px solid var(--c-tool-border)" }}>
+                  {m.content}
+                </span>
+              </div>
+            ) : (
+              <div key={i} style={{ marginBottom: "0.6rem", textAlign: m.role === "user" ? "right" : "left" }}>
+                <span style={{ display: "inline-block", padding: "0.4rem 0.7rem", borderRadius: 8, background: m.role === "user" ? "#0070f3" : "var(--c-bubble-ai)", color: m.role === "user" ? "white" : "var(--c-bubble-ai-text)", maxWidth: "85%", textAlign: "left", fontSize: "0.9rem" }}>
+                  {m.role === "user"
+                    ? m.content
+                    : <Markdown remarkPlugins={[remarkGfm]}>{m.content}</Markdown>}
+                </span>
+              </div>
+            )
+          )}
+          {loading && <div style={{ color: "var(--c-text-dim)", fontSize: "0.9rem" }}>…</div>}
+        </div>
+      )}
+      {!hasMessages && loading && <div style={{ color: "var(--c-text-dim)", fontSize: "0.9rem", marginBottom: "0.5rem" }}>…</div>}
+      <div style={{ display: "flex", gap: "0.5rem" }}>
+        <input
+          style={{ flex: 1, padding: "0.45rem 0.6rem", fontSize: "0.9rem", border: "1px solid var(--c-input-border)", borderRadius: 5, background: "var(--c-input-bg)", color: "var(--c-text-primary)" }}
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); send(true); }
+            else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(false); }
+          }}
+          placeholder={hasMessages ? "Reply… (Ctrl+Enter for new thread)" : "Ask AI about this view…"}
+          disabled={loading}
+        />
+        {hasMessages && (
+          <button onClick={() => setMessages([])} disabled={loading} style={{ padding: "0.45rem 0.6rem", fontSize: "0.85rem", borderRadius: 5, cursor: "pointer", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)" }}>
+            New
+          </button>
+        )}
+        <button onClick={() => send(false)} disabled={loading} style={{ padding: "0.45rem 0.75rem", fontSize: "0.85rem", borderRadius: 5, cursor: "pointer" }}>
+          {loading ? "…" : "Ask"}
+        </button>
+      </div>
+      <div ref={bottomRef} />
+    </div>
+  );
+}

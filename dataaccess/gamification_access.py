@@ -90,6 +90,7 @@ class ResourceAccess(ItemAccess[Resource, ResourceFields]):
                     resource.regen_rate,
                     resource.default_amount,
                     days,
+                    resource.maximum,
                 )
                 if new != resource.amount:
                     adjustments.append(
@@ -176,9 +177,9 @@ class RewardAccess(ItemAccess[Reward, RewardFields]):
                     resource = session.get(Resource, reward.resource_id)
                     if not resource:
                         continue
-                    # Negative amounts are costs; balances clamp at 0 (grants
-                    # are unconditional — affordability is the GM's call).
-                    resource.amount = max(resource.amount + reward.amount, 0.0)
+                    # Negative amounts are costs; balances clamp to [0, maximum]
+                    # (grants are unconditional — affordability is the GM's call).
+                    resource.amount = min(max(resource.amount + reward.amount, 0.0), resource.maximum)
                     resource.updated_at = datetime.now()
                     session.add(resource)
                 reward.granted_at = datetime.now()

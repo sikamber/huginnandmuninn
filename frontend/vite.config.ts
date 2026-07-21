@@ -10,6 +10,7 @@ export default defineConfig({
   server: {
     host: true,
     proxy: {
+      "/actionables": backendTarget,
       "/chat": backendTarget,
       "/inbox": backendTarget,
       "/initial": backendTarget,

@@ -10,7 +10,13 @@ engine = create_engine(f"sqlite:///{db_path}")
 _MIGRATIONS = [
     ("resource", "active", "BOOLEAN NOT NULL DEFAULT 1"),
     ("resource", "resource_group", "VARCHAR"),
+    ("resource", "maximum", "FLOAT NOT NULL DEFAULT 100"),
+    ("resource", "positive", "BOOLEAN NOT NULL DEFAULT 1"),
 ]
+
+_BACKFILLS = {
+    ("resource", "maximum"): "UPDATE resource SET maximum = default_amount WHERE default_amount IS NOT NULL",
+}
 
 _DROPPED_COLUMNS = [
     ("questline", "deadline_type"),
@@ -24,6 +30,9 @@ def _run_migrations():
         cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            backfill = _BACKFILLS.get((table, column))
+            if backfill:
+                conn.execute(backfill)
     for table, column in _DROPPED_COLUMNS:
         cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if column in cols:

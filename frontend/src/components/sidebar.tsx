@@ -1,15 +1,8 @@
 import { useMutation } from "@tanstack/react-query"
 import { BaseButton, SidebarButton, SmallButton } from "./button"
 import type { Variant } from "./button"
+import { MODES } from "../App"
 
-const MODES = [
-  { id: "inbox", label: "Inbox" },
-  { id: "review", label: "Review" },
-  { id: "quests", label: "Quests" },
-  { id: "dashboard", label: "Dashboard" },
-  { id: "progress", label: "Progress" },
-  { id: "ai_calls", label: "AI" }
-] as const
 
 const ENERGY_LEVELS = ["low", "medium", "high"] as const
 

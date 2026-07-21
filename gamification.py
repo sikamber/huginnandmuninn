@@ -43,6 +43,7 @@ def regen_amount(
     rate: float,
     default_amount: float | None,
     days: int,
+    maximum: float,
 ) -> float:
     """New amount for a resource after `days` days of automatic adjustment.
 
@@ -50,10 +51,10 @@ def regen_amount(
     the change stops at that setpoint instead of overshooting it.
     proportional: each day closes `rate` (a fraction in (0, 1]) of the gap
     between the current amount and default_amount.
-    Amounts never go below 0.
+    Amounts are always clamped to [0, maximum].
     """
     if days <= 0 or mode == "none" or rate == 0:
-        return amount
+        return min(max(amount, 0.0), maximum)
     if mode == "fixed":
         new = amount + rate * days
         if default_amount is not None:
@@ -68,5 +69,5 @@ def regen_amount(
         default = default_amount or 0
         new = default + (amount - default) * (1 - rate) ** days
     else:
-        return amount
-    return max(new, 0.0)
+        return min(max(amount, 0.0), maximum)
+    return min(max(new, 0.0), maximum)

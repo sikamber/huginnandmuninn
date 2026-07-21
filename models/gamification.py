@@ -28,6 +28,10 @@ class Skill(SkillFields, table=True):
 
 class ResourceFields(ItemFields):
     amount: float = 0
+    maximum: float = Field(default=100, description="Upper bound amount is clamped to")
+    positive: bool = Field(
+        default=True, description="Whether more of this resource is good (positive) or bad (negative)"
+    )
     active: bool = Field(default=True, description="Whether this resource is currently in use")
     resource_group: str | None = Field(
         default=None, description="Optional label for grouping related resources"

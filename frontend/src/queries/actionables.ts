@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 
-type StatusType = "available" | "active" | "tracked" | "done" | "evaluated"
-type LevelType = "low" | "medium" | "high"
+export type StatusType = "available" | "active" | "tracked" | "done" | "evaluated"
+export type LevelType = "low" | "medium" | "high"
 
 type ActionableItemFromAPI = {
   id: string
@@ -40,16 +40,105 @@ type ActionablesResponse = {
   tasks: TaskFromAPI[]
 }
 
-export type QuestLine = QuestLineFromAPI
-export type Quest = QuestFromAPI
-export type Task = TaskFromAPI
+// --- camelCase app-internal shapes ---------------------------------------
+// Everything past the translation step below works with these, never the
+// *FromAPI types above.
+
+type ActionableItem = {
+  id: string
+  title: string
+  text: string
+  createdAt: string
+  updatedAt: string
+  status: StatusType
+  completedAt?: string
+  deadline?: string
+  threatLevel?: LevelType
+  energy?: LevelType
+  size?: number
+  deferUntil?: string
+  prerequisiteId?: string
+  userReviewFlag?: boolean
+  userReviewText?: string
+  lastUserReview: string
+}
+
+export type QuestLine = ActionableItem
+
+export type Quest = ActionableItem & {
+  questLineId?: string
+}
+
+export type Task = ActionableItem & {
+  questId?: string
+  contextTags?: string[]
+}
+
+type ActionablesData = {
+  questLines: QuestLine[]
+  quests: Quest[]
+  tasks: Task[]
+}
+
+// --- FromAPI -> camelCase translation ------------------------------------
+
+function toActionableItem(item: ActionableItemFromAPI): ActionableItem {
+  return {
+    id: item.id,
+    title: item.title,
+    text: item.text,
+    createdAt: item.created_at,
+    updatedAt: item.updated_at,
+    status: item.status,
+    completedAt: item.completed_at,
+    deadline: item.deadline,
+    threatLevel: item.threat_level,
+    energy: item.energy,
+    size: item.size,
+    deferUntil: item.defer_until,
+    prerequisiteId: item.prerequisite_id,
+    userReviewFlag: item.user_review_flag,
+    userReviewText: item.user_review_text,
+    lastUserReview: item.last_user_review,
+  }
+}
+
+function toQuestLine(questLine: QuestLineFromAPI): QuestLine {
+  return toActionableItem(questLine)
+}
+
+function toQuest(quest: QuestFromAPI): Quest {
+  return {
+    ...toActionableItem(quest),
+    questLineId: quest.quest_line_id,
+  }
+}
+
+function toTask(task: TaskFromAPI): Task {
+  return {
+    ...toActionableItem(task),
+    questId: task.quest_id,
+    contextTags: task.context_tags,
+  }
+}
+
+function toActionablesData(response: ActionablesResponse): ActionablesData {
+  return {
+    questLines: response.quest_lines.map(toQuestLine),
+    quests: response.quests.map(toQuest),
+    tasks: response.tasks.map(toTask),
+  }
+}
+
+// --- Query ----------------------------------------------------------------
 
 export const actionablesKey = ["actionables", "active"] as const
 
-async function fetchActiveActionables(): Promise<ActionablesResponse> {
+async function fetchActiveActionables(): Promise<ActionablesData> {
   const res = await fetch("/actionables")
   if (!res.ok) throw new Error("Failed to fetch actionables")
-  return res.json()
+  const raw: ActionablesResponse = await res.json()
+  return toActionablesData(raw)
 }
 
 export function useActiveActionables() {
@@ -67,8 +156,8 @@ export function useGetQuestsForQuestLine() {
     // Build index of quests by questlines once per memo:
     const byQuestLineId: { [key: string]: Quest[] } = {}
     for (const q of quests) {
-      if (!q.quest_line_id) continue
-      const indexItem = byQuestLineId[q.quest_line_id] ??= []
+      if (!q.questLineId) continue
+      const indexItem = byQuestLineId[q.questLineId] ??= []
       indexItem.push(q)
     }
 
@@ -77,7 +166,7 @@ export function useGetQuestsForQuestLine() {
   }, [data])
 }
 
-export function useGetTasksForQuestLine() {
+export function useGetTasksForQuest() {
   const { data } = useActiveActionables()
   return useMemo(() => {
     const tasks = data?.tasks ?? []
@@ -85,8 +174,8 @@ export function useGetTasksForQuestLine() {
     // Build index of tasks by quest once per memo:
     const byQuestId: { [key: string]: Task[] } = {}
     for (const t of tasks) {
-      if (!t.quest_id) continue
-      const indexItem = byQuestId[t.quest_id] ??= []
+      if (!t.questId) continue
+      const indexItem = byQuestId[t.questId] ??= []
       indexItem.push(t)
     }
 

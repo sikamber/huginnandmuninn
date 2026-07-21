@@ -9,6 +9,7 @@ from typing import Literal, Any
 from models.base_models import LevelType, StatusType
 from models.gm_note import GMNoteTrigger, GMNoteType
 from models.inbox import InboxStatusType
+from models.subject import SubjectStateType
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("huginn")
@@ -50,12 +51,16 @@ from models import (
     QuestLineFields,
     Task,
     TaskFields,
+    InboxItem,
     InboxItemFields,
     GMNote,
     GMNoteFields,
+    Subject,
     SubjectFields,
     LogEntryFields,
+    SkillTree,
     SkillTreeFields,
+    Skill,
     SkillFields,
     ResourceFields,
     RewardFields,
@@ -297,28 +302,36 @@ async def create_task(
     return result
 
 
-# TODO: Make task list (and this tool) support finding tasks that were done earlier
 @agent.tool_plain
-async def list_tasks() -> list[str]:
-    """List tasks as a compact summary. By default only active tasks (not done/evaluated)."""
-    tasks = TaskAccess.list(notstatus="evaluated")
-    result = [TaskAccess.description(task) for task in tasks]
-    return result
+async def list_tasks(
+    status: StatusType | Literal["finished", "unfinished"] | None = None,
+    notstatus: StatusType | None = "evaluated",
+    quest_id: str | None = None,
+) -> list[dict]:
+    """List tasks. By default only active tasks (not evaluated)."""
+    tasks = TaskAccess.list(status=status, notstatus=notstatus, quest_id=quest_id)
+    return compact_list(tasks)
 
 
-# TODO: Continue fixing from here
+@agent.tool_plain
+async def get_task(task_id: str) -> dict | None:
+    """Fetch a single task by id."""
+    task = TaskAccess.get(task_id)
+    return compact(task) if task else None
+
+
 @agent.tool_plain
 async def update_task(
     task_id: str,
     title: str | None = None,
-    status: str | None = None,
+    status: StatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
     defer_until: datetime | None = None,
-    energy: str | None = None,
+    energy: LevelType | None = None,
     size: int | None = None,
     quest_id: str | None = None,
-    threat_level: str | None = None,
+    threat_level: LevelType | None = None,
     context_tags: list[str] | None = None,
 ) -> dict | None:
     """Update any fields on a task. Valid statuses: available, active, tracked, done, evaluated.
@@ -390,14 +403,21 @@ async def list_quests(
 
 
 @agent.tool_plain
+async def get_quest(quest_id: str) -> dict | None:
+    """Fetch a single quest by id."""
+    quest = QuestAccess.get(quest_id)
+    return compact(quest) if quest else None
+
+
+@agent.tool_plain
 async def update_quest(
     quest_id: str,
     title: str | None = None,
-    status: str | None = None,
+    status: StatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
     defer_until: datetime | None = None,
-    energy: str | None = None,
+    energy: LevelType | None = None,
     size: int | None = None,
     quest_line_id: str | None = None,
 ) -> dict | None:
@@ -445,24 +465,29 @@ async def create_quest_line(
 
 
 @agent.tool_plain
-async def list_quest_lines(include_done: bool = False) -> list[dict]:
+async def list_quest_lines(
+    status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
+) -> list[dict]:
     """List quest lines. By default excludes completed ones."""
-    if include_done:
-        status = None
-    else:
-        status = "unfinished"
     return compact_list(QuestLineAccess.list(status=status))
+
+
+@agent.tool_plain
+async def get_quest_line(quest_line_id: str) -> dict | None:
+    """Fetch a single quest line by id."""
+    quest_line = QuestLineAccess.get(quest_line_id)
+    return compact(quest_line) if quest_line else None
 
 
 @agent.tool_plain
 async def update_quest_line(
     quest_line_id: str,
     title: str | None = None,
-    status: str | None = None,
+    status: StatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
     defer_until: datetime | None = None,
-    energy: str | None = None,
+    energy: LevelType | None = None,
     size: int | None = None,
 ) -> dict | None:
     """Update any fields on a quest line. Valid statuses: available, active, tracked, done, evaluated."""
@@ -525,6 +550,10 @@ def build_gamification_data() -> dict:
             "title": r.title,
             "text": r.text,
             "amount": r.amount,
+            "maximum": r.maximum,
+            "positive": r.positive,
+            "active": r.active,
+            "resource_group": r.resource_group,
             "regen_mode": r.regen_mode,
             "regen_rate": r.regen_rate,
             "default_amount": r.default_amount,
@@ -542,6 +571,31 @@ async def create_skill_tree(title: str, text: str | None = None) -> dict:
     computed from the total XP of its skills."""
     response_cache.invalidate()
     return compact(SkillTreeAccess.create(SkillTreeFields(title=title, text=text or "")))
+
+
+@agent.tool_plain
+async def update_skill_tree(
+    skill_tree_id: str, title: str | None = None, text: str | None = None
+) -> dict | None:
+    """Update a skill tree's title or text."""
+    response_cache.invalidate()
+    result = SkillTreeAccess.update(
+        skill_tree_id, _patch(SkillTreeFields, title=title, text=text)
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_skill_trees() -> list[dict]:
+    """List all skill trees."""
+    return compact_list(SkillTreeAccess.list())
+
+
+@agent.tool_plain
+async def get_skill_tree(skill_tree_id: str) -> dict | None:
+    """Fetch a single skill tree by id."""
+    tree = SkillTreeAccess.get(skill_tree_id)
+    return compact(tree) if tree else None
 
 
 @agent.tool_plain
@@ -575,9 +629,26 @@ async def update_skill(
 
 
 @agent.tool_plain
+async def list_skills(skill_tree_id: str | None = None) -> list[dict]:
+    """List skills, optionally filtered to one skill tree."""
+    if skill_tree_id is not None:
+        return compact_list(SkillAccess.list(col(Skill.skill_tree_id) == skill_tree_id))
+    return compact_list(SkillAccess.list())
+
+
+@agent.tool_plain
+async def get_skill(skill_id: str) -> dict | None:
+    """Fetch a single skill by id."""
+    skill = SkillAccess.get(skill_id)
+    return compact(skill) if skill else None
+
+
+@agent.tool_plain
 async def create_resource(
     title: str,
     amount: float = 0,
+    maximum: float = 100,
+    positive: bool = True,
     active: bool = True,
     resource_group: str | None = None,
     regen_mode: RegenMode = "none",
@@ -585,7 +656,9 @@ async def create_resource(
     default_amount: float | None = None,
     text: str | None = None,
 ) -> dict:
-    """Create a spendable resource. Optional automatic nightly adjustment via regen_mode:
+    """Create a spendable resource. `amount` is always clamped to [0, maximum].
+    `positive` marks whether more of this resource is good (default) or bad.
+    Optional automatic nightly adjustment via regen_mode:
     'fixed' adds regen_rate per day (negative = decay; stops at default_amount if set),
     'proportional' closes regen_rate (a fraction, e.g. 0.1) of the gap to default_amount per day."""
     response_cache.invalidate()
@@ -594,6 +667,8 @@ async def create_resource(
             ResourceFields(
                 title=title,
                 amount=amount,
+                maximum=maximum,
+                positive=positive,
                 active=active,
                 resource_group=resource_group,
                 regen_mode=regen_mode,
@@ -610,6 +685,8 @@ async def update_resource(
     resource_id: str,
     title: str | None = None,
     amount: float | None = None,
+    maximum: float | None = None,
+    positive: bool | None = None,
     active: bool | None = None,
     resource_group: str | None = None,
     regen_mode: RegenMode | None = None,
@@ -627,6 +704,8 @@ async def update_resource(
             ResourceFields,
             title=title,
             amount=amount,
+            maximum=maximum,
+            positive=positive,
             active=active,
             resource_group=resource_group,
             regen_mode=regen_mode,
@@ -636,6 +715,21 @@ async def update_resource(
         ),
     )
     return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_resources(
+    active: bool | None = True, resource_group: str | None = None
+) -> list[dict]:
+    """List resources. By default only active ones."""
+    return compact_list(ResourceAccess.list(active=active, resource_group=resource_group))
+
+
+@agent.tool_plain
+async def get_resource(resource_id: str) -> dict | None:
+    """Fetch a single resource by id."""
+    resource = ResourceAccess.get(resource_id)
+    return compact(resource) if resource else None
 
 
 @agent.tool_plain
@@ -653,6 +747,9 @@ async def spend_resource(resource_id: str, amount: float, reason: str) -> dict:
     try:
         resource = ResourceAccess.spend(resource_id, amount)
     except ValueError as e:
+        # Validated-transaction tools return {"error": str} on a domain-rule
+        # failure instead of raising, distinct from the dict|None convention
+        # used by plain entity mutations.
         return {"error": str(e)}
     LogEntryAccess.write(f"Spent {amount:g} {resource.title}", reason)
     return compact(resource)
@@ -669,6 +766,8 @@ async def set_rewards(target_id: str, rewards: list[RewardSpec]) -> list[dict] |
     try:
         return _set_rewards(target_id, rewards)
     except ValueError as e:
+        # Same validated-transaction convention as spend_resource: {"error": str}
+        # on a domain-rule failure instead of the list[dict] success shape.
         return {"error": str(e)}
 
 
@@ -678,29 +777,38 @@ async def list_rewards(target_id: str) -> list[dict]:
     return compact_list(RewardAccess.list_for_target(target_id))
 
 
+@agent.tool_plain
+async def get_reward(reward_id: str) -> dict | None:
+    """Fetch a single reward by id."""
+    reward = RewardAccess.get(reward_id)
+    return compact(reward) if reward else None
+
+
 # --- Review tools ---
 
 
 @agent.tool_plain
-async def mark_reviewed(item_type: str, item_id: str) -> bool:
-    """Mark an item as reviewed — clears its review flag and updates last_user_review.
-    item_type must be 'task', 'quest', or 'quest_line'."""
+async def mark_reviewed(
+    item_type: Literal["task", "quest", "quest_line"], item_id: str
+) -> dict | None:
+    """Mark an item as reviewed — clears its review flag and updates last_user_review."""
     response_cache.invalidate()
     access = _access_for(item_type)
-    return access.mark_reviewed(item_id) is not None if access else False
+    result = access.mark_reviewed(item_id) if access else None
+    return compact(result) if result else None
 
 
 @agent.tool_plain
-async def flag_for_review(item_type: str, item_id: str, user_review_text: str) -> bool:
-    """Flag an item to appear in the user review queue with a note explaining why.
-    item_type must be 'task', 'quest', or 'quest_line'."""
+async def flag_for_review(
+    item_type: Literal["task", "quest", "quest_line"],
+    item_id: str,
+    user_review_text: str,
+) -> dict | None:
+    """Flag an item to appear in the user review queue with a note explaining why."""
     response_cache.invalidate()
     access = _access_for(item_type)
-    return (
-        access.flag_for_review(item_id, user_review_text) is not None
-        if access
-        else False
-    )
+    result = access.flag_for_review(item_id, user_review_text) if access else None
+    return compact(result) if result else None
 
 
 @agent.tool_plain
@@ -743,7 +851,10 @@ async def create_gm_note(
 @agent.tool_plain
 async def update_gm_note(
     note_id: str,
+    title: str | None = None,
     text: str | None = None,
+    trigger_type: GMNoteTrigger | None = None,
+    note_type: GMNoteType | None = None,
     trigger_date: date | None = None,
     is_active: bool | None = None,
 ) -> dict | None:
@@ -753,7 +864,10 @@ async def update_gm_note(
         note_id,
         _patch(
             GMNoteFields,
+            title=title,
             text=text,
+            trigger_type=trigger_type,
+            note_type=note_type,
             trigger_date=trigger_date,
             is_active=is_active,
         ),
@@ -762,9 +876,18 @@ async def update_gm_note(
 
 
 @agent.tool_plain
-async def list_gm_notes(target_id: str) -> list[dict]:
-    """List active GM notes attached to a task, quest, or quest line."""
-    return compact_list(GMNoteAccess.list(col(GMNote.target_id) == target_id))
+async def list_gm_notes(target_id: str | None = None) -> list[dict]:
+    """List active GM notes, optionally filtered to one task/quest/quest line (target_id)."""
+    if target_id is not None:
+        return compact_list(GMNoteAccess.list(col(GMNote.target_id) == target_id))
+    return compact_list(GMNoteAccess.list())
+
+
+@agent.tool_plain
+async def get_gm_note(note_id: str) -> dict | None:
+    """Fetch a single GM note by id."""
+    note = GMNoteAccess.get(note_id)
+    return compact(note) if note else None
 
 
 # --- Inbox tools ---
@@ -779,32 +902,38 @@ async def create_inbox_item(text: str) -> dict:
 
 
 @agent.tool_plain
-async def get_next_inbox_item() -> dict | None:
+async def next_inbox_item() -> dict | None:
     """Get the next unprocessed inbox item."""
     item = InboxAccess.get_next()
     return compact(item) if item else None
 
 
 @agent.tool_plain
-async def get_next_item() -> dict | None:
-    """Get the next item that needs attention: inbox items first, then the most overdue review
-    item. Returns the item with a 'kind' field ('inbox' or 'review'), or None if nothing needs attention."""
-    return _next_item()
-
-
-@agent.tool_plain
-async def list_inbox_items() -> list[dict]:
-    """List all unprocessed inbox items. Use when the user wants an overview; use
-    get_next_inbox_item to process them one at a time."""
+async def list_inbox_items(status: InboxStatusType | None = None) -> list[dict]:
+    """List inbox items. By default, all unprocessed items (sorted by urgency). Pass status
+    to see processed/deferred items instead."""
+    if status is not None:
+        return compact_list(InboxAccess.list(col(InboxItem.status) == status))
     return compact_list(InboxAccess.list_unprocessed())
 
 
 @agent.tool_plain
-async def update_inbox_item(item_id: str, status: InboxStatusType) -> dict | None:
-    """Update an inbox item's status. Valid values: 'unprocessed', 'processed', 'deferred'
+async def get_inbox_item(item_id: str) -> dict | None:
+    """Fetch a single inbox item by id."""
+    item = InboxAccess.get(item_id)
+    return compact(item) if item else None
+
+
+@agent.tool_plain
+async def update_inbox_item(
+    item_id: str, status: InboxStatusType | None = None, text: str | None = None
+) -> dict | None:
+    """Update an inbox item. status: 'unprocessed', 'processed', 'deferred'
     (deferred items stay in the queue but sort last)."""
     response_cache.invalidate()
-    result = InboxAccess.update(item_id, InboxItemFields(status=status))
+    result = InboxAccess.update(
+        item_id, _patch(InboxItemFields, status=status, text=text)
+    )
     return compact(result) if result else None
 
 
@@ -816,7 +945,7 @@ async def create_subject(
     title: str,
     text: str,
     summary: str,
-    state: str = "open",
+    state: SubjectStateType = "open",
 ) -> dict:
     """Create a new subject. summary is a single sentence used in the system prompt — keep it
     concise. text is the full memory contents."""
@@ -834,7 +963,7 @@ async def update_subject(
     title: str | None = None,
     text: str | None = None,
     summary: str | None = None,
-    state: str | None = None,
+    state: SubjectStateType | None = None,
 ) -> dict | None:
     """Update a subject. Always update summary when updating text — it is what gets shown in context."""
     response_cache.invalidate()
@@ -852,8 +981,11 @@ async def update_subject(
 
 
 @agent.tool_plain
-async def list_subjects() -> list[dict]:
-    """List all subjects (open and closed) with id, title, and state. Use get_subject to retrieve full contents."""
+async def list_subjects(state: SubjectStateType | None = None) -> list[dict]:
+    """List subjects with id, title, and state. By default includes both open and closed.
+    Use get_subject to retrieve full contents."""
+    if state is not None:
+        return compact_list(SubjectAccess.list(col(Subject.state) == state))
     return compact_list(SubjectAccess.list())
 
 
@@ -898,6 +1030,7 @@ _TOOL_LABELS = {
     "mark_reviewed": "Marked reviewed",
     "flag_for_review": "Flagged for review",
     "create_skill_tree": "Skill tree created",
+    "update_skill_tree": "Skill tree updated",
     "create_skill": "Skill created",
     "update_skill": "Skill updated",
     "create_resource": "Resource created",
@@ -1144,8 +1277,38 @@ async def review_advance(request: ReviewAdvanceRequest) -> dict:
 @app.post("/inbox")
 async def add_to_inbox(request: InboxRequest) -> dict:
     response_cache.invalidate()
-    item = InboxAccess.create(InboxItemFields(text=request.text))
-    return {"id": item.id}
+    return compact(InboxAccess.create(InboxItemFields(text=request.text)))
+
+
+class InboxPatchRequest(BaseModel):
+    status: InboxStatusType | None = None
+    text: str | None = None
+
+
+@app.get("/inbox")
+async def inbox_data(status: InboxStatusType | None = None) -> dict:
+    if status is not None:
+        return {"items": compact_list(InboxAccess.list(col(InboxItem.status) == status))}
+    return {"items": compact_list(InboxAccess.list_unprocessed())}
+
+
+@app.get("/inbox/{item_id}")
+async def get_inbox_item_endpoint(item_id: str) -> dict:
+    item = InboxAccess.get(item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Inbox item not found")
+    return compact(item)
+
+
+@app.patch("/inbox/{item_id}")
+async def update_inbox_item_endpoint(item_id: str, request: InboxPatchRequest) -> dict:
+    response_cache.invalidate()
+    result = InboxAccess.update(
+        item_id, _patch(InboxItemFields, status=request.status, text=request.text)
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Inbox item not found")
+    return compact(result)
 
 
 class InitialRequest(BaseModel):
@@ -1177,6 +1340,410 @@ async def actionables_data(
     }
 
 
+# --- Task CRUD ---
+
+
+class TaskRequest(BaseModel):
+    title: str
+    text: str = ""
+    quest_id: str | None = None
+    status: StatusType = "active"
+    deadline: datetime | None = None
+    defer_until: datetime | None = None
+    energy: LevelType | None = None
+    threat_level: LevelType = "medium"
+    size: int | None = None
+    rewards: list[RewardSpec] | None = None
+
+
+class TaskPatchRequest(BaseModel):
+    title: str | None = None
+    status: StatusType | None = None
+    text: str | None = None
+    deadline: datetime | None = None
+    defer_until: datetime | None = None
+    energy: LevelType | None = None
+    size: int | None = None
+    quest_id: str | None = None
+    threat_level: LevelType | None = None
+    context_tags: list[str] | None = None
+
+
+@app.get("/tasks")
+async def tasks_data(
+    status: StatusType | Literal["finished", "unfinished"] | None = None,
+    notstatus: StatusType | None = "evaluated",
+    quest_id: str | None = None,
+) -> dict:
+    return {
+        "tasks": compact_list(
+            TaskAccess.list(status=status, notstatus=notstatus, quest_id=quest_id)
+        )
+    }
+
+
+@app.get("/tasks/{task_id}")
+async def get_task_endpoint(task_id: str) -> dict:
+    task = TaskAccess.get(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return compact(task)
+
+
+@app.post("/tasks")
+async def create_task_endpoint(request: TaskRequest) -> dict:
+    response_cache.invalidate()
+    result = compact(
+        TaskAccess.create(
+            TaskFields(
+                title=request.title,
+                text=request.text,
+                quest_id=request.quest_id,
+                status=request.status,
+                deadline=request.deadline,
+                defer_until=request.defer_until,
+                energy=request.energy,
+                threat_level=request.threat_level,
+                size=request.size,
+            )
+        )
+    )
+    if request.rewards:
+        try:
+            result["rewards"] = _set_rewards(result["id"], request.rewards)
+        except ValueError as e:
+            result["rewards_error"] = f"Task created, but rewards were rejected: {e}"
+    return result
+
+
+@app.patch("/tasks/{task_id}")
+async def update_task_endpoint(task_id: str, request: TaskPatchRequest) -> dict:
+    response_cache.invalidate()
+    result = TaskAccess.update(
+        task_id,
+        _patch(
+            TaskFields,
+            title=request.title,
+            status=request.status,
+            text=request.text,
+            deadline=request.deadline,
+            defer_until=request.defer_until,
+            energy=request.energy,
+            size=request.size,
+            quest_id=request.quest_id,
+            threat_level=request.threat_level,
+            context_tags=request.context_tags,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return compact(result)
+
+
+# --- Quest CRUD ---
+
+
+class QuestRequest(BaseModel):
+    title: str
+    status: StatusType
+    text: str = ""
+    quest_line_id: str | None = None
+    size: int | None = None
+    deadline: datetime | None = None
+    rewards: list[RewardSpec] | None = None
+
+
+class QuestPatchRequest(BaseModel):
+    title: str | None = None
+    status: StatusType | None = None
+    text: str | None = None
+    deadline: datetime | None = None
+    defer_until: datetime | None = None
+    energy: LevelType | None = None
+    size: int | None = None
+    quest_line_id: str | None = None
+
+
+@app.get("/quests")
+async def quests_data(
+    status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
+    quest_line_id: str | None = None,
+) -> dict:
+    return {
+        "quests": compact_list(
+            QuestAccess.list(status=status, quest_line_id=quest_line_id)
+        )
+    }
+
+
+@app.get("/quests/{quest_id}")
+async def get_quest_endpoint(quest_id: str) -> dict:
+    quest = QuestAccess.get(quest_id)
+    if not quest:
+        raise HTTPException(status_code=404, detail="Quest not found")
+    return compact(quest)
+
+
+@app.post("/quests")
+async def create_quest_endpoint(request: QuestRequest) -> dict:
+    response_cache.invalidate()
+    result = compact(
+        QuestAccess.create(
+            QuestFields(
+                title=request.title,
+                text=request.text,
+                status=request.status,
+                quest_line_id=request.quest_line_id,
+                size=request.size,
+                deadline=request.deadline,
+            )
+        )
+    )
+    if request.rewards:
+        try:
+            result["rewards"] = _set_rewards(result["id"], request.rewards)
+        except ValueError as e:
+            result["rewards_error"] = f"Quest created, but rewards were rejected: {e}"
+    return result
+
+
+@app.patch("/quests/{quest_id}")
+async def update_quest_endpoint(quest_id: str, request: QuestPatchRequest) -> dict:
+    response_cache.invalidate()
+    result = QuestAccess.update(
+        quest_id,
+        _patch(
+            QuestFields,
+            title=request.title,
+            status=request.status,
+            text=request.text,
+            deadline=request.deadline,
+            defer_until=request.defer_until,
+            energy=request.energy,
+            size=request.size,
+            quest_line_id=request.quest_line_id,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Quest not found")
+    return compact(result)
+
+
+# --- Quest Line CRUD ---
+
+
+class QuestLineRequest(BaseModel):
+    title: str
+    status: StatusType
+    text: str = ""
+    deadline: datetime | None = None
+
+
+class QuestLinePatchRequest(BaseModel):
+    title: str | None = None
+    status: StatusType | None = None
+    text: str | None = None
+    deadline: datetime | None = None
+    defer_until: datetime | None = None
+    energy: LevelType | None = None
+    size: int | None = None
+
+
+@app.get("/quest-lines")
+async def quest_lines_data(
+    status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
+) -> dict:
+    return {"quest_lines": compact_list(QuestLineAccess.list(status=status))}
+
+
+@app.get("/quest-lines/{quest_line_id}")
+async def get_quest_line_endpoint(quest_line_id: str) -> dict:
+    quest_line = QuestLineAccess.get(quest_line_id)
+    if not quest_line:
+        raise HTTPException(status_code=404, detail="Quest line not found")
+    return compact(quest_line)
+
+
+@app.post("/quest-lines")
+async def create_quest_line_endpoint(request: QuestLineRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        QuestLineAccess.create(
+            QuestLineFields(
+                title=request.title,
+                text=request.text,
+                status=request.status,
+                deadline=request.deadline,
+            )
+        )
+    )
+
+
+@app.patch("/quest-lines/{quest_line_id}")
+async def update_quest_line_endpoint(
+    quest_line_id: str, request: QuestLinePatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = QuestLineAccess.update(
+        quest_line_id,
+        _patch(
+            QuestLineFields,
+            title=request.title,
+            status=request.status,
+            text=request.text,
+            deadline=request.deadline,
+            defer_until=request.defer_until,
+            energy=request.energy,
+            size=request.size,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Quest line not found")
+    return compact(result)
+
+
+# --- Subject CRUD ---
+
+
+class SubjectRequest(BaseModel):
+    title: str
+    text: str
+    summary: str
+    state: SubjectStateType = "open"
+
+
+class SubjectPatchRequest(BaseModel):
+    title: str | None = None
+    text: str | None = None
+    summary: str | None = None
+    state: SubjectStateType | None = None
+
+
+@app.get("/subjects")
+async def subjects_data(state: SubjectStateType | None = None) -> dict:
+    if state is not None:
+        return {
+            "subjects": compact_list(SubjectAccess.list(col(Subject.state) == state))
+        }
+    return {"subjects": compact_list(SubjectAccess.list())}
+
+
+@app.get("/subjects/{subject_id}")
+async def get_subject_endpoint(subject_id: str) -> dict:
+    subject = SubjectAccess.get(subject_id)
+    if not subject:
+        raise HTTPException(status_code=404, detail="Subject not found")
+    return compact(subject)
+
+
+@app.post("/subjects")
+async def create_subject_endpoint(request: SubjectRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        SubjectAccess.create(
+            SubjectFields(
+                title=request.title,
+                text=request.text,
+                summary=request.summary,
+                state=request.state,
+            )
+        )
+    )
+
+
+@app.patch("/subjects/{subject_id}")
+async def update_subject_endpoint(subject_id: str, request: SubjectPatchRequest) -> dict:
+    response_cache.invalidate()
+    result = SubjectAccess.update(
+        subject_id,
+        _patch(
+            SubjectFields,
+            title=request.title,
+            text=request.text,
+            summary=request.summary,
+            state=request.state,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Subject not found")
+    return compact(result)
+
+
+# --- GM Note CRUD ---
+
+
+class GMNoteRequest(BaseModel):
+    target_id: str
+    title: str
+    text: str
+    trigger_type: GMNoteTrigger | None = None
+    note_type: GMNoteType | None = None
+    trigger_date: date | None = None
+
+
+class GMNotePatchRequest(BaseModel):
+    title: str | None = None
+    text: str | None = None
+    trigger_type: GMNoteTrigger | None = None
+    note_type: GMNoteType | None = None
+    trigger_date: date | None = None
+    is_active: bool | None = None
+
+
+@app.get("/gm-notes")
+async def gm_notes_data(target_id: str | None = None) -> dict:
+    if target_id is not None:
+        return {
+            "gm_notes": compact_list(GMNoteAccess.list(col(GMNote.target_id) == target_id))
+        }
+    return {"gm_notes": compact_list(GMNoteAccess.list())}
+
+
+@app.get("/gm-notes/{note_id}")
+async def get_gm_note_endpoint(note_id: str) -> dict:
+    note = GMNoteAccess.get(note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="GM note not found")
+    return compact(note)
+
+
+@app.post("/gm-notes")
+async def create_gm_note_endpoint(request: GMNoteRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        GMNoteAccess.create(
+            GMNoteFields(
+                target_id=request.target_id,
+                title=request.title,
+                text=request.text,
+                trigger_type=request.trigger_type,
+                note_type=request.note_type,
+                trigger_date=request.trigger_date,
+            )
+        )
+    )
+
+
+@app.patch("/gm-notes/{note_id}")
+async def update_gm_note_endpoint(note_id: str, request: GMNotePatchRequest) -> dict:
+    response_cache.invalidate()
+    result = GMNoteAccess.update(
+        note_id,
+        _patch(
+            GMNoteFields,
+            title=request.title,
+            text=request.text,
+            trigger_type=request.trigger_type,
+            note_type=request.note_type,
+            trigger_date=request.trigger_date,
+            is_active=request.is_active,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="GM note not found")
+    return compact(result)
+
+
 @app.post("/chat")
 async def chat(request: ChatRequest) -> ChatResponse:
     history = build_history(request.history)
@@ -1191,34 +1758,6 @@ async def chat(request: ChatRequest) -> ChatResponse:
     log_run("chat", result)
     AICallAccess.log("chat", result)
     return ChatResponse(response=result.output, tool_events=extract_tool_events(result))
-
-
-@app.get("/dashboard")
-async def dashboard() -> dict:
-    today = date.today()
-    now = datetime.now()
-    all_tasks = TaskAccess.list()
-    active = [
-        t
-        for t in all_tasks
-        if t.status not in ("done", "evaluated")
-        and t.context_tags
-        and not (t.defer_until and t.defer_until > now)
-    ]
-
-    groups: dict[str, list] = {}
-    for task in active:
-        td = {
-            "id": task.id,
-            "title": task.title,
-            "threat_level": task.threat_level,
-            "energy": task.energy,
-            "due_days": (task.deadline.date() - today).days if task.deadline else None,
-        }
-        for tag in task.context_tags:
-            groups.setdefault(tag, []).append(td)
-
-    return {"groups": [{"tag": tag, "tasks": tasks} for tag, tasks in groups.items()]}
 
 
 @app.post("/tasks/{task_id}/complete")
@@ -1274,6 +1813,19 @@ async def update_skill_tree_endpoint(
     return compact(result)
 
 
+@app.get("/skill-trees")
+async def skill_trees_data() -> dict:
+    return {"skill_trees": compact_list(SkillTreeAccess.list())}
+
+
+@app.get("/skill-trees/{tree_id}")
+async def get_skill_tree_endpoint(tree_id: str) -> dict:
+    tree = SkillTreeAccess.get(tree_id)
+    if not tree:
+        raise HTTPException(status_code=404, detail="Skill tree not found")
+    return compact(tree)
+
+
 class SkillRequest(BaseModel):
     title: str
     skill_tree_id: str | None = None
@@ -1317,9 +1869,30 @@ async def update_skill_endpoint(skill_id: str, request: SkillPatchRequest) -> di
     return compact(result)
 
 
+@app.get("/skills")
+async def skills_data(skill_tree_id: str | None = None) -> dict:
+    if skill_tree_id is not None:
+        return {
+            "skills": compact_list(
+                SkillAccess.list(col(Skill.skill_tree_id) == skill_tree_id)
+            )
+        }
+    return {"skills": compact_list(SkillAccess.list())}
+
+
+@app.get("/skills/{skill_id}")
+async def get_skill_endpoint(skill_id: str) -> dict:
+    skill = SkillAccess.get(skill_id)
+    if not skill:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return compact(skill)
+
+
 class ResourceRequest(BaseModel):
     title: str
     amount: float = 0
+    maximum: float = 100
+    positive: bool = True
     active: bool = True
     resource_group: str | None = None
     regen_mode: RegenMode = "none"
@@ -1331,6 +1904,8 @@ class ResourceRequest(BaseModel):
 class ResourcePatchRequest(BaseModel):
     title: str | None = None
     amount: float | None = None
+    maximum: float | None = None
+    positive: bool | None = None
     active: bool | None = None
     resource_group: str | None = None
     regen_mode: RegenMode | None = None
@@ -1350,6 +1925,14 @@ async def resources_data(
     }
 
 
+@app.get("/resources/{resource_id}")
+async def get_resource_endpoint(resource_id: str) -> dict:
+    resource = ResourceAccess.get(resource_id)
+    if not resource:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    return compact(resource)
+
+
 @app.post("/resources")
 async def create_resource_endpoint(request: ResourceRequest) -> dict:
     response_cache.invalidate()
@@ -1358,6 +1941,8 @@ async def create_resource_endpoint(request: ResourceRequest) -> dict:
             ResourceFields(
                 title=request.title,
                 amount=request.amount,
+                maximum=request.maximum,
+                positive=request.positive,
                 active=request.active,
                 resource_group=request.resource_group,
                 regen_mode=request.regen_mode,
@@ -1380,6 +1965,8 @@ async def update_resource_endpoint(
             ResourceFields,
             title=request.title,
             amount=request.amount,
+            maximum=request.maximum,
+            positive=request.positive,
             active=request.active,
             resource_group=request.resource_group,
             regen_mode=request.regen_mode,
@@ -1411,16 +1998,24 @@ async def spend_resource_endpoint(resource_id: str, request: SpendRequest) -> di
     return compact(resource)
 
 
+@app.get("/rewards/{reward_id}")
+async def get_reward_endpoint(reward_id: str) -> dict:
+    reward = RewardAccess.get(reward_id)
+    if not reward:
+        raise HTTPException(status_code=404, detail="Reward not found")
+    return compact(reward)
+
+
 @app.get("/ai-calls")
 async def list_ai_calls(limit: int = 50) -> list[dict]:
     calls = sorted(AICallAccess.list(), key=lambda c: c.created_at, reverse=True)
-    return [c.model_dump(mode="json") for c in calls[:limit]]
+    return compact_list(calls[:limit])
 
 
 @app.get("/log-entries")
 async def list_log_entries(limit: int = 50) -> list[dict]:
     entries = sorted(LogEntryAccess.list(), key=lambda e: e.created_at, reverse=True)
-    return [e.model_dump(mode="json") for e in entries[:limit]]
+    return compact_list(entries[:limit])
 
 
 # --- Import / export ---
