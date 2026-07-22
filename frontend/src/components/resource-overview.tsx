@@ -29,10 +29,10 @@ function fmt(n: number): string {
 
 function Track({ pct, color, height = 6 }: { pct: number; color: string; height?: number }) {
   return (
-    <div className="w-full rounded-full bg-gray-800 overflow-hidden" style={{ height }}>
+    <div className="w-full bg-[var(--c-bg-muted)] overflow-hidden" style={{ height }}>
       <div
-        className="h-full rounded-full transition-[width]"
-        style={{ width: `${clamp01(pct) * 100}%`, backgroundColor: color }}
+        className="h-full transition-[width]"
+        style={{ width: `${clamp01(pct) * 100}%`, backgroundColor: color, boxShadow: `0 0 6px ${color}` }}
       />
     </div>
   )
@@ -44,8 +44,8 @@ function ResourceBar({ resource }: { resource: Resource }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2 text-sm">
-        <span className="truncate">{resource.title}</span>
-        <span className="text-xs text-gray-400 tabular-nums shrink-0">
+        <span className="truncate text-[var(--c-text-primary)]">{resource.title}</span>
+        <span className="text-xs font-mono text-[var(--c-text-muted)] tabular-nums shrink-0">
           {fmt(resource.amount)} / {fmt(resource.maximum)}
         </span>
       </div>
@@ -76,8 +76,8 @@ function GroupSection({ name, resources }: { name: string; resources: Resource[]
   return (
     <details className="group">
       <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden flex items-center gap-2 py-1">
-        <span className="text-xs text-gray-500 transition-transform group-open:rotate-90 shrink-0">▶</span>
-        <span className="text-sm font-medium truncate">{name}</span>
+        <span className="text-xs text-[var(--c-text-dim)] transition-transform group-open:rotate-90 shrink-0">▶</span>
+        <span className="text-sm font-medium truncate text-[var(--c-text-primary)]">{name}</span>
         <div className="flex-1 flex flex-col gap-1 min-w-16">
           {positiveTotals && (
             <Track pct={ratio(positiveTotals)} color={resourceBarColor(ratio(positiveTotals), true)} height={4} />
@@ -112,8 +112,9 @@ export function ResourceOverview() {
   }
 
   return (
-    <div className="w-100 flex flex-col p-4">
-      <div className="shrink-0 bg-gray-950 p-4 flex flex-col gap-3 border-2 border-gray-700">
+    <div className="hud-panel hud-frame hud-clip">
+      <div className="hud-panel-header">Resources</div>
+      <div className="flex flex-col gap-3 p-3">
         {standalone.map((r) => (
           <ResourceBar key={r.id} resource={r} />
         ))}

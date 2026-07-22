@@ -6,8 +6,8 @@ import { useSpendResource, useCreateSkillTree, useCreateSkill, useCreateResource
 
 function LevelChip({ level }: { level: number }) {
   return (
-    <span style={{ fontSize: "0.7rem", padding: "0.1rem 0.4rem", borderRadius: 4, marginLeft: "0.4rem", background: "var(--c-chip-neutral-bg)", color: "var(--c-chip-neutral-text)", border: "1px solid var(--c-chip-neutral-border)", fontWeight: 600 }}>
-      Lv {level}
+    <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", padding: "0.1rem 0.4rem", marginLeft: "0.4rem", background: "var(--c-chip-neutral-bg)", color: "var(--c-accent)", border: "1px solid var(--c-chip-neutral-border)", fontWeight: 700, letterSpacing: "0.05em" }}>
+      LV {level}
     </span>
   );
 }
@@ -15,8 +15,8 @@ function LevelChip({ level }: { level: number }) {
 function XpBar({ into, next }: { into: number; next: number }) {
   const pct = next > 0 ? Math.min((into / next) * 100, 100) : 0;
   return (
-    <div style={{ background: "var(--c-border-light)", borderRadius: 3, height: 6, marginTop: "0.25rem" }}>
-      <div style={{ width: `${pct}%`, background: "#0070f3", height: 6, borderRadius: 3 }} />
+    <div style={{ background: "var(--c-bg-muted)", height: 6, marginTop: "0.25rem" }}>
+      <div style={{ width: `${pct}%`, background: "var(--c-accent)", height: 6, boxShadow: "0 0 6px var(--c-accent-glow)" }} />
     </div>
   );
 }
@@ -183,8 +183,8 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
 
   if (isLoading || !data) return <div style={{ color: "var(--c-text-dim)" }}>Loading…</div>;
 
-  const inputStyle = { fontSize: "0.8rem", padding: "0.25rem 0.4rem", border: "1px solid var(--c-input-border)", borderRadius: 4, background: "var(--c-input-bg)", color: "var(--c-text-primary)" };
-  const btnStyle = { fontSize: "0.8rem", padding: "0.25rem 0.6rem", background: "#0070f3", color: "white", border: "none", borderRadius: 4, cursor: "pointer" };
+  const inputStyle = { fontSize: "0.8rem", padding: "0.25rem 0.4rem", border: "1px solid var(--c-input-border)", background: "var(--c-input-bg)", color: "var(--c-text-primary)" };
+  const btnStyle = { fontFamily: "var(--font-mono)", textTransform: "uppercase" as const, letterSpacing: "0.05em", fontSize: "0.75rem", padding: "0.25rem 0.6rem", background: "var(--c-accent)", color: "var(--c-accent-text)", fontWeight: 700, border: "none", cursor: "pointer" };
   const labelStyle = { fontSize: "0.75rem", color: "var(--c-text-muted)", display: "flex", alignItems: "center", gap: "0.25rem" };
 
   function resourceFormFields(form: ResourceForm, setForm: (f: ResourceForm) => void) {
@@ -228,7 +228,7 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
       );
     }
     return (
-      <div key={r.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.4rem 0", borderTop: i > 0 ? "1px solid var(--c-border-light)" : undefined, opacity: r.active ? 1 : 0.5 }}>
+      <div key={r.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", padding: "0.4rem 0", borderTop: i > 0 ? "1px solid var(--c-border-light)" : undefined, opacity: r.active ? 1 : 0.5 }}>
         <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>
           {r.title}
           <span style={{ fontWeight: 700, marginLeft: "0.4rem" }}>{Math.round(r.amount * 10) / 10} / {Math.round(r.maximum * 10) / 10}</span>
@@ -241,7 +241,7 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
         </span>
         <span style={{ display: "flex", gap: "0.4rem", flexShrink: 0 }}>
           <button onClick={() => startEditResource(r)} style={{ ...btnStyle, background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)" }}>Edit</button>
-          <button onClick={() => spend(r)} style={{ ...btnStyle, background: "#10b981" }}>Spend</button>
+          <button onClick={() => spend(r)} style={{ ...btnStyle, background: "var(--c-success)" }}>Spend</button>
         </span>
       </div>
     );
@@ -250,15 +250,15 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "0.75rem" }}>
-        <button onClick={() => refetch()} style={{ fontSize: "0.8rem", padding: "0.2rem 0.6rem" }}>
+        <button onClick={() => refetch()} style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.05em", padding: "0.3rem 0.7rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", cursor: "pointer" }}>
           {isFetching ? "Refreshing…" : "Refresh"}
         </button>
       </div>
 
       <div style={{ display: "grid", gap: "1rem" }}>
         {data.skillTrees.map(tree => (
-          <div key={tree.id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", background: "var(--c-bg-card)" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div key={tree.id} className="hud-panel hud-clip" style={{ padding: "1rem" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
               <span style={{ fontWeight: 700, fontSize: "0.95rem", color: "var(--c-text-primary)" }}>
                 {tree.title}
                 <LevelChip level={tree.level} />
@@ -277,13 +277,13 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
         ))}
 
         {data.orphanSkills.length > 0 && (
-          <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", background: "var(--c-bg-card)" }}>
+          <div className="hud-panel hud-clip" style={{ padding: "1rem" }}>
             <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Skills without a tree</div>
             {data.orphanSkills.map(s => skillRow(s, false))}
           </div>
         )}
 
-        <div style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "1rem", background: "var(--c-bg-card)" }}>
+        <div className="hud-panel hud-clip" style={{ padding: "1rem" }}>
           <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Resources</div>
           {data.resources.length === 0
             ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no resources yet</div>
@@ -291,7 +291,7 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
         </div>
 
         {/* rough create forms — placeholder until the real config UI */}
-        <div style={{ border: "1px dashed var(--c-border)", borderRadius: 8, padding: "1rem" }}>
+        <div style={{ border: "1px dashed var(--c-border)", padding: "1rem" }}>
           <div style={{ fontWeight: 700, fontSize: "0.85rem", marginBottom: "0.6rem", color: "var(--c-text-muted)" }}>Add (POC)</div>
           <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
             <input style={inputStyle} placeholder="New skill tree" value={newTree} onChange={e => setNewTree(e.target.value)} />

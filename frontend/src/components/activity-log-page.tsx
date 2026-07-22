@@ -10,7 +10,7 @@ export function ActivityLogPage() {
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "0.75rem" }}>
-        <button onClick={() => refetch()} style={{ fontSize: "0.8rem", padding: "0.2rem 0.6rem" }}>
+        <button onClick={() => refetch()} style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.05em", padding: "0.3rem 0.7rem", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)", cursor: "pointer" }}>
           {isFetching ? "Refreshing…" : "Refresh"}
         </button>
       </div>
@@ -27,9 +27,9 @@ export function ActivityLogPage() {
             if (item.kind === "log_entry") {
               const e = item.data;
               return (
-                <div key={id} style={{ border: "1px solid var(--c-border)", borderRadius: 8, padding: "0.75rem", background: "var(--c-bg-card)" }}>
+                <div key={id} className="hud-panel hud-clip-sm" style={{ padding: "0.75rem" }}>
                   <div style={{ display: "flex", alignItems: "baseline", gap: "0.5rem", flexWrap: "wrap" }}>
-                    <span style={{ fontSize: "0.65rem", fontWeight: 700, padding: "0.1rem 0.4rem", borderRadius: 3, background: "var(--c-bg-subtle)", color: "var(--c-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>log</span>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", fontWeight: 700, padding: "0.1rem 0.4rem", background: "var(--c-bg-subtle)", color: "var(--c-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>log</span>
                     <span style={{ fontWeight: 600, color: "var(--c-text-primary)" }}>{e.title}</span>
                     <span style={{ fontSize: "0.8rem", color: "var(--c-text-dim)" }}>{new Date(e.createdAt).toLocaleString()}</span>
                   </div>
@@ -48,7 +48,7 @@ export function ActivityLogPage() {
                   style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "0.5rem", cursor: "pointer", flexWrap: "wrap" }}
                 >
                   <div style={{ display: "flex", alignItems: "baseline", gap: "0.5rem", flexWrap: "wrap" }}>
-                    <span style={{ fontSize: "0.65rem", fontWeight: 700, padding: "0.1rem 0.4rem", borderRadius: 3, background: "var(--c-bg-subtle)", color: "var(--c-text-muted)", textTransform: "uppercase", letterSpacing: "0.05em" }}>ai</span>
+                    <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.65rem", fontWeight: 700, padding: "0.1rem 0.4rem", background: "var(--c-accent-glow-soft)", color: "var(--c-accent)", textTransform: "uppercase", letterSpacing: "0.05em" }}>ai</span>
                     <span style={{ fontWeight: 700, color: "var(--c-text-primary)" }}>{c.title}</span>
                     <span style={{ fontSize: "0.8rem", color: "var(--c-text-dim)" }}>{new Date(c.createdAt).toLocaleString()}</span>
                   </div>

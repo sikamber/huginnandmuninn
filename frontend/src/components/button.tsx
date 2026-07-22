@@ -1,10 +1,10 @@
 
 const VARIANT_CLASSES = {
-  default: "text-gray-300 hover:bg-gray-800",
-  active: "bg-blue-600 text-white",
-  passive: "text-gray-300 bg-gray-500",
-  success: "bg-green-800 text-white",
-  danger: "bg-red-800 text-white"
+  default: "text-slate-300 bg-white/[0.02] border border-transparent hover:border-[var(--c-border-strong)] hover:bg-white/[0.04] hover:text-slate-100",
+  active: "bg-[var(--c-accent-glow-soft)] text-[var(--c-accent)] border border-[var(--c-accent)]/50 shadow-[0_0_12px_var(--c-accent-glow-soft)]",
+  passive: "text-slate-400 bg-[var(--c-bg-muted)] border border-[var(--c-border)]",
+  success: "bg-[var(--c-success)]/15 text-[var(--c-success)] border border-[var(--c-success)]/50",
+  danger: "bg-[var(--c-danger)]/15 text-[var(--c-danger)] border border-[var(--c-danger)]/50",
 } as const
 
 export type Variant = keyof typeof VARIANT_CLASSES
@@ -22,7 +22,7 @@ export function BaseButton({ onClick, variant = "default", label, alignment = "c
   return (
     <button
       onClick={onClick}
-      className={`w-full text-${alignment} ${padding} rounded-md text-sm ${VARIANT_CLASSES[variant]}${bold ? " font-bold" : ""}`}>
+      className={`w-full text-${alignment} ${padding} font-mono text-xs uppercase tracking-wider transition-colors ${VARIANT_CLASSES[variant]}${bold ? " font-bold" : ""}`}>
       {label}
     </button>
   )

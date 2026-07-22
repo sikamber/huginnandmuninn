@@ -51,17 +51,17 @@ export function RewardBadges({ rewards }: { rewards?: Reward[] }) {
   return (
     <span className="inline-flex items-center gap-1">
       {skillLines.length > 0 && (
-        <span title={skillLines.join("\n")} className="inline-flex text-purple-400 cursor-help">
+        <span title={skillLines.join("\n")} className="inline-flex text-[var(--c-accent)] cursor-help">
           <SparklesIcon className="w-4 h-4" />
         </span>
       )}
       {positiveLines.length > 0 && (
-        <span title={positiveLines.join("\n")} className="inline-flex text-green-400 cursor-help">
+        <span title={positiveLines.join("\n")} className="inline-flex text-[var(--c-success)] cursor-help">
           <ArrowTrendingUpIcon className="w-4 h-4" />
         </span>
       )}
       {negativeLines.length > 0 && (
-        <span title={negativeLines.join("\n")} className="inline-flex text-red-400 cursor-help">
+        <span title={negativeLines.join("\n")} className="inline-flex text-[var(--c-danger)] cursor-help">
           <ArrowTrendingDownIcon className="w-4 h-4" />
         </span>
       )}

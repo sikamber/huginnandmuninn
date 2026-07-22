@@ -78,7 +78,7 @@ function QuestSection({ group, onEditQuest, onEditTask }: {
       />
       <div className="pl-6">
         {tasks.length === 0
-          ? <div className="text-xs text-gray-500 py-1">no tasks</div>
+          ? <div className="text-xs text-[var(--c-text-dim)] py-1">no tasks</div>
           : tasks.map((t) => <TaskRow key={t.id} task={t} onEdit={() => onEditTask(t)} />)}
       </div>
     </div>
@@ -106,7 +106,7 @@ function QuestLineSection({ group, onEditQuestLine, onEditQuest, onEditTask }: {
       />
       <div className="pl-3">
         {quests.length === 0
-          ? <div className="text-xs text-gray-500 py-1">no quests</div>
+          ? <div className="text-xs text-[var(--c-text-dim)] py-1">no quests</div>
           : quests.map((g) => <QuestSection key={g.quest.id} group={g} onEditQuest={onEditQuest} onEditTask={onEditTask} />)}
       </div>
     </div>
@@ -173,7 +173,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
   }
 
   if (error) return <div>Error loading quest log!</div>;
-  if (!data) return <div className="text-gray-500">Loading…</div>;
+  if (!data) return <div className="text-[var(--c-text-dim)]">Loading…</div>;
 
   return (
     <div>
@@ -198,7 +198,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
 
       {ungroupedTasks.length > 0 && (
         <div className="mt-3">
-          <div className="font-bold text-sm border-b border-gray-700 py-1">Unassigned tasks</div>
+          <div className="font-mono font-bold text-sm uppercase tracking-wide border-b border-[var(--c-border)] py-1 text-[var(--c-text-primary)]">Unassigned tasks</div>
           {ungroupedTasks.map((t) => (
             <TaskRow key={t.id} task={t} onEdit={() => setEditing({ type: "task", item: t })} />
           ))}
@@ -206,7 +206,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
       )}
 
       {questLineGroups.size === 0 && standaloneQuestGroups.length === 0 && ungroupedTasks.length === 0 && (
-        <div className="text-gray-500 text-sm">Nothing active or tracked right now.</div>
+        <div className="text-[var(--c-text-dim)] text-sm">Nothing active or tracked right now.</div>
       )}
 
       {editing && (

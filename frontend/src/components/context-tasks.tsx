@@ -18,9 +18,9 @@ function ContextTaskLine({ task }: { task: Task }) {
   const dimmed = isLaterToday(startTime)
 
   return (
-    <div className="flex items-center justify-between gap-4" style={{ opacity: dimmed ? 0.5 : 1 }}>
+    <div className="flex items-center justify-between gap-4 py-1" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
-        <span className="truncate">{task.title}</span>
+        <span className="truncate text-sm text-[var(--c-text-primary)]">{task.title}</span>
         {threatLevel && < ThreatChip level={threatLevel} />}
         {energy && < BatteryChip level={energy} />}
         {deadline && < DueChip deadlineIso={deadline} />}
@@ -33,7 +33,7 @@ function ContextTaskLine({ task }: { task: Task }) {
           disabled={updateTask.isPending}
           title="Track"
           aria-label="Track"
-          className="px-1.5 py-1 rounded border border-blue-300 bg-blue-100 text-blue-800 hover:bg-blue-200 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-1.5 py-1 border border-[var(--c-accent)]/40 bg-[var(--c-accent)]/10 text-[var(--c-accent)] hover:bg-[var(--c-accent)]/20 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {updateTask.isPending ? "…" : <BookmarkIcon className="w-4 h-4" />}
         </button>
@@ -42,7 +42,7 @@ function ContextTaskLine({ task }: { task: Task }) {
           disabled={completeTask.isPending}
           title="Finish"
           aria-label="Finish"
-          className="px-1.5 py-1 rounded border border-green-300 bg-green-100 text-green-800 hover:bg-green-200 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-1.5 py-1 border border-[var(--c-success)]/40 bg-[var(--c-success)]/10 text-[var(--c-success)] hover:bg-[var(--c-success)]/20 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {completeTask.isPending ? "…" : <CheckIcon className="w-4 h-4" />}
         </button>
@@ -82,15 +82,16 @@ export function ContextTasks() {
 
   if (!tasks) return null
 
-  if (error) return <div>Error loading context tasks!</div>
+  if (error) return <div className="text-[var(--c-danger)] text-sm">Error loading context tasks!</div>
 
   return (
-    <div className="w-100 flex flex-col p-4">
-      <div className="shrink-0 bg-gray-950 p-4 flex flex-col gap-2 border-2 border-purple-500">
+    <div className="hud-panel hud-frame hud-clip">
+      <div className="hud-panel-header">Context</div>
+      <div className="flex flex-col gap-2 p-3">
         <select
           value={selectedTag}
           onChange={(e) => setSelectedTag(e.target.value)}
-          className="text-xs px-2 py-1 rounded border border-gray-600 bg-gray-800 text-gray-100"
+          className="text-xs font-mono px-2 py-1 border border-[var(--c-input-border)] bg-[var(--c-input-bg)] text-[var(--c-text-primary)] hud-glow-focus"
         >
           <option value="">None</option>
           {contextTags.map((tag) => <option key={tag} value={tag}>{tag}</option>)}

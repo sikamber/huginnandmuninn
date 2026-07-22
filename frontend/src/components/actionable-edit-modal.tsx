@@ -59,8 +59,8 @@ function onMutationError(err: Error) {
   alert(`Request failed: ${err.message}`);
 }
 
-const inputCls = "w-full text-sm px-2 py-1 rounded border border-gray-600 bg-gray-800 text-gray-100";
-const labelCls = "block text-xs text-gray-400 mb-0.5 mt-2";
+const inputCls = "w-full text-sm px-2 py-1 border border-[var(--c-input-border)] bg-[var(--c-input-bg)] text-[var(--c-text-primary)] hud-glow-focus";
+const labelCls = "block font-mono text-xs uppercase tracking-wide text-[var(--c-text-muted)] mb-0.5 mt-2";
 
 export function ActionableEditModal({ target, allQuests, allQuestLines, onClose }: {
   target: EditTarget;
@@ -117,7 +117,7 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
 
   return (
     <Modal onClose={onClose}>
-      <div className="font-bold text-sm mb-2">{title}</div>
+      <div className="font-mono font-bold text-sm mb-2 uppercase tracking-wide text-[var(--c-accent)]">{title}</div>
 
       <label className={labelCls}>Title</label>
       <input className={inputCls} value={form.title} onChange={(e) => set("title", e.target.value)} />
@@ -188,14 +188,14 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
       <div className="flex justify-end gap-2 mt-4">
         <button
           onClick={onClose}
-          className="text-xs px-3 py-1.5 rounded border border-gray-600 bg-gray-700 text-gray-200 hover:bg-gray-600"
+          className="font-mono text-xs uppercase tracking-wider px-3 py-1.5 border border-[var(--c-border)] bg-[var(--c-bg-muted)] text-[var(--c-text-secondary)] hover:bg-[var(--c-bg-panel-raised)]"
         >
           Cancel
         </button>
         <button
           onClick={save}
           disabled={pending}
-          className="text-xs px-3 py-1.5 rounded border border-blue-300 bg-blue-100 text-blue-800 hover:bg-blue-200 disabled:opacity-50"
+          className="font-mono text-xs uppercase tracking-wider px-3 py-1.5 bg-[var(--c-accent)] text-[var(--c-accent-text)] font-bold hover:bg-[var(--c-accent-hover)] disabled:opacity-50"
         >
           {pending ? "Saving…" : "Save"}
         </button>

@@ -29,17 +29,19 @@ function RewardToast({ entry, onDone }: { entry: ToastEntry; onDone: (id: number
 
   return (
     <div
-      className={`${leaving ? "reward-toast-exit" : "reward-toast-enter"} rounded border border-gray-700 bg-gray-800 px-3 py-2 shadow-lg text-sm min-w-48 max-w-72`}
+      className={`${leaving ? "reward-toast-exit" : "reward-toast-enter"} hud-panel hud-clip-sm px-3 py-2 shadow-[0_0_20px_rgba(0,0,0,0.5)] text-sm min-w-48 max-w-72 border-[var(--c-accent)]/40`}
     >
-      <div className="font-bold text-gray-100 truncate">✓ {entry.title}</div>
+      <div className="font-mono text-xs font-bold text-[var(--c-text-primary)] truncate">
+        <span className="text-[var(--c-success)]">&#9679;</span> {entry.title}
+      </div>
       {skillLines.map((line) => (
-        <div key={line} className="text-purple-400">{line}</div>
+        <div key={line} className="text-[var(--c-accent)] text-xs mt-0.5">{line}</div>
       ))}
       {positiveLines.map((line) => (
-        <div key={line} className="text-green-400">{line}</div>
+        <div key={line} className="text-[var(--c-success)] text-xs mt-0.5">{line}</div>
       ))}
       {negativeLines.map((line) => (
-        <div key={line} className="text-red-400">{line}</div>
+        <div key={line} className="text-[var(--c-danger)] text-xs mt-0.5">{line}</div>
       ))}
     </div>
   );

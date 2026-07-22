@@ -16,9 +16,9 @@ function TrackedTaskLine({ task }: { task: Task }) {
   const { notify } = useRewardToast()
 
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex items-center justify-between gap-4 py-1">
       <div className="flex items-center gap-2 min-w-0">
-        <span className="truncate">{task.title}</span>
+        <span className="truncate text-sm text-[var(--c-text-primary)]">{task.title}</span>
         {threatLevel && < ThreatChip level={threatLevel} />}
         {energy && < BatteryChip level={energy} />}
         {deadline && < DueChip deadlineIso={deadline} />}
@@ -30,7 +30,7 @@ function TrackedTaskLine({ task }: { task: Task }) {
           disabled={updateTask.isPending}
           title="Untrack"
           aria-label="Untrack"
-          className="px-1.5 py-1 rounded border border-gray-500 bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-1.5 py-1 border border-[var(--c-border)] bg-[var(--c-bg-muted)] text-[var(--c-text-secondary)] hover:bg-[var(--c-bg-panel-raised)] disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {updateTask.isPending ? "…" : <BookmarkSlashIcon className="w-4 h-4" />}
         </button>
@@ -39,7 +39,7 @@ function TrackedTaskLine({ task }: { task: Task }) {
           disabled={completeTask.isPending}
           title="Complete"
           aria-label="Complete"
-          className="px-1.5 py-1 rounded border border-green-300 bg-green-100 text-green-800 hover:bg-green-200 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-1.5 py-1 border border-[var(--c-success)]/40 bg-[var(--c-success)]/10 text-[var(--c-success)] hover:bg-[var(--c-success)]/20 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {completeTask.isPending ? "…" : <CheckIcon className="w-4 h-4" />}
         </button>
@@ -58,19 +58,16 @@ export function TrackedTasks() {
 
   if (!tasks) return null
 
-  if (error) return <div>Error loading tracked tasks!</div>
+  if (error) return <div className="text-[var(--c-danger)] text-sm">Error loading tracked tasks!</div>
 
   return (
-    <div className="w-100 flex flex-col p-4">
-      <div className="shrink-0 bg-gray-950 p-4 flex flex-col gap-1 border-2 border-blue-500">
-        {trackedTasks.map((t) => {
-          return (
-            <TrackedTaskLine key={t.id} task={t} />
-          )
-        })}
+    <div className="hud-panel hud-frame hud-clip">
+      <div className="hud-panel-header">Tracked</div>
+      <div className="flex flex-col gap-1 p-3">
+        {trackedTasks.length === 0
+          ? <div className="text-xs text-[var(--c-text-dim)] py-1">nothing tracked</div>
+          : trackedTasks.map((t) => <TrackedTaskLine key={t.id} task={t} />)}
       </div>
     </div>
   )
-
-
 }

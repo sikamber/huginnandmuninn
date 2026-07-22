@@ -11,12 +11,12 @@ export type RowButton = {
   icon?: ComponentType<{ className?: string }>;
 };
 
-const BUTTON_BASE = "px-1.5 py-1 rounded border disabled:opacity-50 disabled:cursor-not-allowed";
+const BUTTON_BASE = "px-1.5 py-1 border disabled:opacity-50 disabled:cursor-not-allowed transition-colors";
 
 const BUTTON_VARIANT = {
-  default: "border-blue-300 bg-blue-100 text-blue-800 hover:bg-blue-200",
-  success: "border-green-300 bg-green-100 text-green-800 hover:bg-green-200",
-  muted: "border-gray-500 bg-gray-700 text-gray-200 hover:bg-gray-600",
+  default: "border-[var(--c-accent)]/40 bg-[var(--c-accent)]/10 text-[var(--c-accent)] hover:bg-[var(--c-accent)]/20",
+  success: "border-[var(--c-success)]/40 bg-[var(--c-success)]/10 text-[var(--c-success)] hover:bg-[var(--c-success)]/20",
+  muted: "border-[var(--c-border)] bg-[var(--c-bg-muted)] text-[var(--c-text-secondary)] hover:bg-[var(--c-bg-panel-raised)]",
 } as const;
 
 function ActionButton({ label, onClick, pending, variant = "default", icon: Icon }: RowButton) {
@@ -56,9 +56,9 @@ export function ActionableLeafRow({ title, threatLevel, energy, deadline, startT
   dimmed?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-1" style={{ opacity: dimmed ? 0.5 : 1 }}>
+    <div className="flex items-center justify-between gap-4 py-1.5 flex-wrap sm:flex-nowrap" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
-        <span className="truncate text-sm">{title}</span>
+        <span className="truncate text-sm text-[var(--c-text-primary)]">{title}</span>
         <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
@@ -81,11 +81,11 @@ export function ActionableGroupHeader({ title, threatLevel, energy, deadline, st
 }) {
   return (
     <div
-      className="flex items-center justify-between gap-4 py-1.5 border-b border-gray-700"
+      className="flex items-center justify-between gap-4 py-1.5 border-b border-[var(--c-border)] flex-wrap sm:flex-nowrap"
       style={{ paddingLeft: indent * 0.75 + "rem", opacity: dimmed ? 0.5 : 1 }}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className="truncate font-bold text-sm">{title}</span>
+        <span className="truncate font-mono font-bold text-sm text-[var(--c-text-primary)] tracking-wide">{title}</span>
         <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">

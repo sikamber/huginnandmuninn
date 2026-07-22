@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Callable
+
 from sqlmodel import Session, select
 
 from database import engine
@@ -33,12 +35,54 @@ EXPORT_MODELS = [
 ]
 
 # Bump whenever a model change would make older exports incompatible
-# (e.g. a renamed or retyped field that import would silently mishandle).
-SCHEMA_VERSION = 2
+# (e.g. a renamed or retyped field that import would silently mishandle),
+# and add a migration step below to translate the old shape forward.
+SCHEMA_VERSION = 3
+
+# Oldest export version _migrate() can still translate up to SCHEMA_VERSION.
+MIN_SUPPORTED_SCHEMA_VERSION = 1
 
 
 class SchemaVersionError(Exception):
     pass
+
+
+def _migrate_v1_to_v2(data: dict) -> None:
+    """v2 added SkillTree/Skill/Resource/Reward to the export. A v1 export
+    simply doesn't have those keys, which import_data already treats as
+    "no rows" via dict.get(name, []) — nothing to translate."""
+
+
+def _migrate_v2_to_v3(data: dict) -> None:
+    """v3: ActionableFields.defer_until was renamed to start_time (same
+    datetime semantics), and QuestLine.deadline_type was removed outright."""
+    for model_name in ("QuestLine", "Quest", "Task"):
+        for record in data.get(model_name, []):
+            if "defer_until" in record:
+                defer_until = record.pop("defer_until")
+                record.setdefault("start_time", defer_until)
+    for record in data.get("QuestLine", []):
+        record.pop("deadline_type", None)
+
+
+# Keyed by the version being migrated *from* (e.g. 2 -> the shape at 3).
+_MIGRATIONS: dict[int, Callable[[dict], None]] = {
+    1: _migrate_v1_to_v2,
+    2: _migrate_v2_to_v3,
+}
+
+
+def _migrate(data: dict) -> dict:
+    version = data.get("schema_version")
+    if not isinstance(version, int) or not (MIN_SUPPORTED_SCHEMA_VERSION <= version <= SCHEMA_VERSION):
+        raise SchemaVersionError(
+            f"Export schema version {data.get('schema_version')!r} is not supported "
+            f"(supported: {MIN_SUPPORTED_SCHEMA_VERSION}-{SCHEMA_VERSION})"
+        )
+    while version < SCHEMA_VERSION:
+        _MIGRATIONS[version](data)
+        version += 1
+    return data
 
 
 def export_data() -> dict:
@@ -52,11 +96,7 @@ def export_data() -> dict:
 
 
 def import_data(data: dict) -> dict[str, int]:
-    if data.get("schema_version") != SCHEMA_VERSION:
-        raise SchemaVersionError(
-            f"Export schema version {data.get('schema_version')!r} does not match "
-            f"current version {SCHEMA_VERSION!r}"
-        )
+    data = _migrate(data)
 
     # Build all model instances up front so invalid records raise before anything is deleted.
     # model_validate (rather than the constructor) runs full pydantic validation,

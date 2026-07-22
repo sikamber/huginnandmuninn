@@ -1,12 +1,12 @@
 import { isFuture } from "../start-time"
 
-const CHIP_BASE = "text-xs px-1.5 py-0.5 rounded ml-1 border";
+const CHIP_BASE = "font-mono text-[0.65rem] uppercase tracking-wide px-1.5 py-0.5 ml-1 border";
 
 const CHIP_VARIANT = {
-  danger: "bg-red-100 text-red-800 border-red-300",
-  success: "bg-green-100 text-green-800 border-green-300",
-  warn: "bg-amber-100 text-amber-800 border-amber-300",
-  neutral: "bg-gray-100 text-gray-700 border-gray-300",
+  danger: "bg-[var(--c-danger)]/10 text-[var(--c-danger)] border-[var(--c-danger)]/40",
+  success: "bg-[var(--c-success)]/10 text-[var(--c-success)] border-[var(--c-success)]/40",
+  warn: "bg-[var(--c-warn)]/10 text-[var(--c-warn)] border-[var(--c-warn)]/40",
+  neutral: "bg-[var(--c-chip-neutral-bg)] text-[var(--c-chip-neutral-text)] border-[var(--c-chip-neutral-border)]",
 } as const;
 
 export function ThreatChip({ level }: { level: string }) {
@@ -24,11 +24,11 @@ export function ThreatChip({ level }: { level: string }) {
 }
 
 const BATTERY_LEVEL = {
-  low: { fill: 1, border: "border-blue-500", fillColor: "bg-blue-500" },
-  medium: { fill: 2, border: "border-amber-500", fillColor: "bg-amber-500" },
-  high: { fill: 3, border: "border-red-500", fillColor: "bg-red-500" },
+  low: { fill: 1, border: "border-[var(--c-info)]", fillColor: "bg-[var(--c-info)]" },
+  medium: { fill: 2, border: "border-[var(--c-warn)]", fillColor: "bg-[var(--c-warn)]" },
+  high: { fill: 3, border: "border-[var(--c-danger)]", fillColor: "bg-[var(--c-danger)]" },
 } as const;
-const BATTERY_DEFAULT = { fill: 0, border: "border-gray-400", fillColor: "bg-gray-400" };
+const BATTERY_DEFAULT = { fill: 0, border: "border-[var(--c-border-strong)]", fillColor: "bg-[var(--c-border-strong)]" };
 
 export function BatteryChip({ level }: { level: string }) {
   const { fill, border, fillColor } = BATTERY_LEVEL[level as keyof typeof BATTERY_LEVEL] ?? BATTERY_DEFAULT;

@@ -22,11 +22,14 @@ export function SettingsPage({ energy }: { energy: Energy | null }) {
             onClick={() => setTab(t.id)}
             style={{
               padding: "0.25rem 0.6rem",
-              fontSize: "0.8rem",
-              background: tab === t.id ? "#0070f3" : "var(--c-btn-inactive-bg)",
-              color: tab === t.id ? "white" : "var(--c-btn-inactive-text)",
-              border: "none",
-              borderRadius: 4,
+              fontFamily: "var(--font-mono)",
+              fontSize: "0.75rem",
+              textTransform: "uppercase",
+              letterSpacing: "0.05em",
+              fontWeight: tab === t.id ? 700 : 400,
+              background: tab === t.id ? "var(--c-accent-glow-soft)" : "var(--c-btn-inactive-bg)",
+              color: tab === t.id ? "var(--c-accent)" : "var(--c-btn-inactive-text)",
+              border: tab === t.id ? "1px solid var(--c-accent)" : "1px solid transparent",
               cursor: "pointer",
             }}
           >

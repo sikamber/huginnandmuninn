@@ -94,13 +94,16 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
           {messages.map((m, i) =>
             m.role === "tool" ? (
               <div key={i} style={{ marginBottom: "0.3rem" }}>
-                <span style={{ display: "inline-block", padding: "0.2rem 0.6rem", borderRadius: 4, background: "var(--c-tool-bg)", color: "var(--c-tool-color)", fontSize: "0.78rem", fontFamily: "monospace", borderLeft: "3px solid var(--c-tool-border)" }}>
+                <span style={{ display: "inline-block", padding: "0.2rem 0.6rem", background: "var(--c-tool-bg)", color: "var(--c-tool-color)", fontSize: "0.78rem", fontFamily: "var(--font-mono)", borderLeft: "3px solid var(--c-tool-border)" }}>
                   {m.content}
                 </span>
               </div>
             ) : (
               <div key={i} style={{ marginBottom: "0.6rem", textAlign: m.role === "user" ? "right" : "left" }}>
-                <span style={{ display: "inline-block", padding: "0.4rem 0.7rem", borderRadius: 8, background: m.role === "user" ? "#0070f3" : "var(--c-bubble-ai)", color: m.role === "user" ? "white" : "var(--c-bubble-ai-text)", maxWidth: "85%", textAlign: "left", fontSize: "0.9rem" }}>
+                <span
+                  className={m.role === "user" ? "hud-clip-sm" : ""}
+                  style={{ display: "inline-block", padding: "0.4rem 0.7rem", background: m.role === "user" ? "var(--c-accent)" : "var(--c-bubble-ai)", color: m.role === "user" ? "var(--c-accent-text)" : "var(--c-bubble-ai-text)", maxWidth: "85%", textAlign: "left", fontSize: "0.9rem", border: m.role === "user" ? "none" : "1px solid var(--c-border)" }}
+                >
                   {m.role === "user"
                     ? m.content
                     : <Markdown remarkPlugins={[remarkGfm]}>{m.content}</Markdown>}
@@ -108,13 +111,14 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
               </div>
             )
           )}
-          {loading && <div style={{ color: "var(--c-text-dim)", fontSize: "0.9rem" }}>…</div>}
+          {loading && <div className="hud-pulse" style={{ color: "var(--c-accent)", fontSize: "0.9rem", fontFamily: "var(--font-mono)" }}>…</div>}
         </div>
       )}
-      {!hasMessages && loading && <div style={{ color: "var(--c-text-dim)", fontSize: "0.9rem", marginBottom: "0.5rem" }}>…</div>}
+      {!hasMessages && loading && <div className="hud-pulse" style={{ color: "var(--c-accent)", fontSize: "0.9rem", fontFamily: "var(--font-mono)", marginBottom: "0.5rem" }}>…</div>}
       <div style={{ display: "flex", gap: "0.5rem" }}>
         <input
-          style={{ flex: 1, padding: "0.45rem 0.6rem", fontSize: "0.9rem", border: "1px solid var(--c-input-border)", borderRadius: 5, background: "var(--c-input-bg)", color: "var(--c-text-primary)" }}
+          className="hud-glow-focus"
+          style={{ flex: 1, minWidth: 0, padding: "0.45rem 0.6rem", fontSize: "0.9rem", border: "1px solid var(--c-input-border)", background: "var(--c-input-bg)", color: "var(--c-text-primary)" }}
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => {
@@ -125,11 +129,11 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
           disabled={loading}
         />
         {hasMessages && (
-          <button onClick={() => setMessages([])} disabled={loading} style={{ padding: "0.45rem 0.6rem", fontSize: "0.85rem", borderRadius: 5, cursor: "pointer", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)" }}>
+          <button onClick={() => setMessages([])} disabled={loading} style={{ padding: "0.45rem 0.6rem", fontFamily: "var(--font-mono)", fontSize: "0.8rem", textTransform: "uppercase", letterSpacing: "0.05em", cursor: "pointer", background: "var(--c-bg-muted)", color: "var(--c-text-secondary)", border: "1px solid var(--c-border)" }}>
             New
           </button>
         )}
-        <button onClick={() => send(false)} disabled={loading} style={{ padding: "0.45rem 0.75rem", fontSize: "0.85rem", borderRadius: 5, cursor: "pointer" }}>
+        <button onClick={() => send(false)} disabled={loading} style={{ padding: "0.45rem 0.75rem", fontFamily: "var(--font-mono)", fontSize: "0.8rem", textTransform: "uppercase", letterSpacing: "0.05em", fontWeight: 700, cursor: "pointer", background: "var(--c-accent)", color: "var(--c-accent-text)", border: "none" }}>
           {loading ? "…" : "Ask"}
         </button>
       </div>
