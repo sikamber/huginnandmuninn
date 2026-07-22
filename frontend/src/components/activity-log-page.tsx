@@ -56,6 +56,11 @@ export function ActivityLogPage() {
                     {c.totalTokens} tokens ({c.requestTokens} in / {c.responseTokens} out)
                   </span>
                 </div>
+                {c.toolEvents.length > 0 && (
+                  <ul style={{ marginTop: "0.5rem", paddingLeft: "1.1rem", fontSize: "0.85rem", color: "var(--c-text-secondary)" }}>
+                    {c.toolEvents.map((event, i) => <li key={i}>{event}</li>)}
+                  </ul>
+                )}
                 {isExpanded && (
                   <pre style={{ marginTop: "0.75rem", padding: "0.5rem", fontSize: "0.75rem", overflowX: "auto", maxHeight: 400, background: "var(--c-bg-subtle)", border: "1px solid var(--c-border)", borderRadius: 4, whiteSpace: "pre-wrap", wordBreak: "break-all", textAlign: "left" }}>
                     {JSON.stringify(JSON.parse(c.messages), null, 2)}

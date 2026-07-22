@@ -4,7 +4,7 @@ import json
 import logging
 import os
 from zoneinfo import ZoneInfo
-from typing import Literal, Any
+from typing import Literal
 
 from models.base_models import LevelType, StatusType
 from models.gm_note import GMNoteTrigger, GMNoteType
@@ -24,8 +24,6 @@ from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
     TextPart,
-    ToolCallPart,
-    ToolReturnPart,
     UserPromptPart,
 )
 from pydantic_ai.models.anthropic import AnthropicModelSettings
@@ -45,6 +43,7 @@ from cache import response_cache
 from chat_deps import ChatDeps, ChatMode, HttpChatMode
 from database import create_tables
 from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, RegenMode, level_progress
+from tool_events import extract_tool_events
 from models import (
     Quest,
     QuestFields,
@@ -121,8 +120,10 @@ These fields apply to tasks, quests, AND quest lines unless noted. Tool docstrin
 these definitions, so treat this section as the canonical reference for what each value means:
 - `text`: description / static notes about the item
 - `deadline`: userfacing deadline (date and time)
-- `defer_until`: intended to hide the item from radar/quest overviews until this date — note this
-  is not yet enforced by any listing, so treat it as a marker of intent rather than a real filter
+- `start_time`: when this item becomes relevant/actionable. Defaults to start of day (00:00)
+  unless a specific time is genuinely needed. This actually governs visibility in the frontend —
+  hidden from tracked, greyed-out with a "starts..." tag in the quest log and available-quests
+  views, and excluded (or deprioritized) in the tagged/context view, until start_time arrives
 - `energy`: low / medium / high — context needed to engage with this item
 - `threat_level` (tasks and inbox items): high / medium (default) / low — urgency/importance. Inbox items starting with "!" are automatically high priority, "!!" critical.
 - `size`: Fibonacci size (1, 2, 3, 5, 8, 13, 21)
@@ -174,9 +175,15 @@ set_rewards; they are granted automatically when the item is marked done:
 - Create or propose new skills, trees, or resources only with the user's agreement.
 
 ## Radar rules
-- Flag any quest line with no quests at status 'active' or 'tracked' — it may be stalled.
-- Flag any tracked quest with no tasks.
-- Suggest archiving quests or quest lines with no activity and no upcoming deadlines."""
+The nightly job checks these automatically (empty/stalled containers, missing data, tracked but
+not started) — this is guidance for if you're asked about it during a conversation, not something
+to re-derive yourself.
+- Flag any active or tracked quest line with zero quests, or any active or tracked quest with
+  zero tasks — it may be stalled.
+- Flag any active or tracked quest line whose quests are all done/evaluated, or any active or
+  tracked quest whose tasks are all done/evaluated — the parent likely needs to be marked done.
+- Flag any tracked task/quest/quest line whose start_time is still in the future — it can't
+  actually be worked on yet, so it's likely tracked by mistake and should probably be untracked."""
 
 
 def _general_behaviour(mode: ChatMode) -> str:
@@ -295,7 +302,7 @@ async def create_task(
     quest_id: str | None = None,
     status: StatusType = "active",
     deadline: datetime | None = None,
-    defer_until: datetime | None = None,
+    start_time: datetime | None = None,
     energy: LevelType | None = None,
     threat_level: LevelType = "medium",
     size: int | None = None,
@@ -312,7 +319,7 @@ async def create_task(
                 quest_id=quest_id,
                 status=status,
                 deadline=deadline,
-                defer_until=defer_until,
+                start_time=start_time,
                 energy=energy,
                 threat_level=threat_level,
                 size=size,
@@ -352,7 +359,7 @@ async def update_task(
     status: StatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
-    defer_until: datetime | None = None,
+    start_time: datetime | None = None,
     energy: LevelType | None = None,
     size: int | None = None,
     quest_id: str | None = None,
@@ -369,7 +376,7 @@ async def update_task(
             status=status,
             text=text,
             deadline=deadline,
-            defer_until=defer_until,
+            start_time=start_time,
             energy=energy,
             size=size,
             quest_id=quest_id,
@@ -391,6 +398,7 @@ async def create_quest(
     quest_line_id: str | None = None,
     size: int | None = None,
     deadline: datetime | None = None,
+    start_time: datetime | None = None,
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a multi-step outcome. rewards (if any) are a completion bonus granted on top of
@@ -405,6 +413,7 @@ async def create_quest(
                 quest_line_id=quest_line_id,
                 size=size,
                 deadline=deadline,
+                start_time=start_time,
             )
         )
     )
@@ -439,7 +448,7 @@ async def update_quest(
     status: StatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
-    defer_until: datetime | None = None,
+    start_time: datetime | None = None,
     energy: LevelType | None = None,
     size: int | None = None,
     quest_line_id: str | None = None,
@@ -454,7 +463,7 @@ async def update_quest(
             status=status,
             text=text,
             deadline=deadline,
-            defer_until=defer_until,
+            start_time=start_time,
             energy=energy,
             size=size,
             quest_line_id=quest_line_id,
@@ -472,6 +481,7 @@ async def create_quest_line(
     status: StatusType,
     text: str | None = None,
     deadline: datetime | None = None,
+    start_time: datetime | None = None,
 ) -> dict:
     """Create a long-running project."""
     response_cache.invalidate()
@@ -482,6 +492,7 @@ async def create_quest_line(
                 text=text or "",
                 status=status,
                 deadline=deadline,
+                start_time=start_time,
             )
         )
     )
@@ -509,7 +520,7 @@ async def update_quest_line(
     status: StatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
-    defer_until: datetime | None = None,
+    start_time: datetime | None = None,
     energy: LevelType | None = None,
     size: int | None = None,
 ) -> dict | None:
@@ -523,7 +534,7 @@ async def update_quest_line(
             status=status,
             text=text,
             deadline=deadline,
-            defer_until=defer_until,
+            start_time=start_time,
             energy=energy,
             size=size,
         ),
@@ -1037,156 +1048,6 @@ def compact_list(items) -> list[dict]:
     return [compact(i) for i in items]
 
 
-_TOOL_LABELS = {
-    "create_task": "Task created",
-    "update_task": "Task updated",
-    "create_quest": "Quest created",
-    "update_quest": "Quest updated",
-    "create_quest_line": "Quest line created",
-    "update_quest_line": "Quest line updated",
-    "create_subject": "Subject created",
-    "update_subject": "Subject updated",
-    "create_inbox_item": "Inbox item added",
-    "update_inbox_item": "Inbox item updated",
-    "create_gm_note": "GM note created",
-    "update_gm_note": "GM note updated",
-    "mark_reviewed": "Marked reviewed",
-    "flag_for_review": "Flagged for review",
-    "create_skill_tree": "Skill tree created",
-    "update_skill_tree": "Skill tree updated",
-    "create_skill": "Skill created",
-    "update_skill": "Skill updated",
-    "create_resource": "Resource created",
-    "update_resource": "Resource updated",
-    "spend_resource": "Resource spent",
-    "set_rewards": "Rewards set",
-}
-
-_ID_ARGS = {
-    "task_id",
-    "quest_id",
-    "quest_line_id",
-    "subject_id",
-    "item_id",
-    "item_type",
-    "note_id",
-    "target_id",
-    "skill_id",
-    "skill_tree_id",
-    "resource_id",
-}
-_SKIP_FIELDS = {
-    "id",
-    "created_at",
-    "updated_at",
-    "completed_at",
-    "last_user_review",
-    "title",
-    "text",
-    "quest_line_id",
-    "quest_id",
-    "target_id",
-}
-_CREATE_TOOLS = {
-    "create_task",
-    "create_quest",
-    "create_quest_line",
-    "create_subject",
-    "create_inbox_item",
-    "create_gm_note",
-    "create_skill_tree",
-    "create_skill",
-    "create_resource",
-}
-
-
-def extract_tool_events(result) -> list[str]:
-    returns: dict[str, Any] = {}
-    for msg in result.all_messages():
-        for part in getattr(msg, "parts", []):
-            if not isinstance(part, ToolReturnPart):
-                continue
-            tid = getattr(part, "tool_call_id", None)
-            if tid is None:
-                continue
-            try:
-                content = part.content
-                if isinstance(content, str):
-                    returns[tid] = json.loads(content)
-                elif isinstance(content, dict):
-                    returns[tid] = content
-                else:
-                    returns[tid] = None
-            except Exception:
-                returns[tid] = None
-
-    events = []
-    for msg in result.all_messages():
-        for part in getattr(msg, "parts", []):
-            if not isinstance(part, ToolCallPart):
-                continue
-            name = getattr(part, "tool_name", None)
-            if name not in _TOOL_LABELS:
-                continue
-            label = _TOOL_LABELS[name]
-            try:
-                if hasattr(part, "args_as_dict"):
-                    args = part.args_as_dict()
-                else:
-                    raw = getattr(part, "args", {})
-                    if isinstance(raw, str):
-                        args = json.loads(raw) if raw else {}
-                    elif isinstance(raw, dict):
-                        args = raw
-                    else:
-                        args = {}
-            except Exception:
-                args = {}
-
-            tid = getattr(part, "tool_call_id", None)
-            ret = returns.get(tid) if tid is not None else None
-
-            item_name = None
-            if isinstance(ret, dict):
-                item_name = ret.get("title") or ret.get("text")
-            if not item_name:
-                item_name = args.get("title") or args.get("text")
-
-            if name in _CREATE_TOOLS:
-                if isinstance(ret, dict):
-                    changes = {
-                        k: v
-                        for k, v in ret.items()
-                        if k not in _SKIP_FIELDS and v is not None
-                    }
-                else:
-                    changes = {
-                        k: v
-                        for k, v in args.items()
-                        if k not in _ID_ARGS
-                        and v is not None
-                        and k not in ("title", "text")
-                    }
-            else:
-                changes = {
-                    k: v
-                    for k, v in args.items()
-                    if k not in _ID_ARGS
-                    and v is not None
-                    and k not in ("title", "text")
-                }
-
-            parts_str = label
-            if item_name:
-                parts_str += f": {item_name}"
-            if changes:
-                parts_str += (
-                    " (" + ", ".join(f"{k}: {v}" for k, v in changes.items()) + ")"
-                )
-            events.append(parts_str)
-    return events
-
-
 # --- Logging ---
 
 
@@ -1278,7 +1139,7 @@ class ReviewAdvanceRequest(BaseModel):
 @app.post("/review/advance")
 async def review_advance(request: ReviewAdvanceRequest) -> dict:
     response_cache.invalidate()
-    defer_to = datetime.now() + timedelta(days=7)
+    new_start_time = datetime.now() + timedelta(days=7)
     access = _access_for(request.item_type)  # type: ignore[arg-type]
     if access:
         if request.action == "done" and request.item_type == "task":
@@ -1286,7 +1147,7 @@ async def review_advance(request: ReviewAdvanceRequest) -> dict:
             access.mark_reviewed(request.item_id)
         elif request.action == "defer":
             access.update(  # type: ignore[arg-type]
-                request.item_id, _patch(access.fields_model, defer_until=defer_to)
+                request.item_id, _patch(access.fields_model, start_time=new_start_time)
             )
             access.mark_reviewed(request.item_id)
         else:
@@ -1381,7 +1242,7 @@ class TaskRequest(BaseModel):
     quest_id: str | None = None
     status: StatusType = "active"
     deadline: datetime | None = None
-    defer_until: datetime | None = None
+    start_time: datetime | None = None
     energy: LevelType | None = None
     threat_level: LevelType = "medium"
     size: int | None = None
@@ -1393,7 +1254,7 @@ class TaskPatchRequest(BaseModel):
     status: StatusType | None = None
     text: str | None = None
     deadline: datetime | None = None
-    defer_until: datetime | None = None
+    start_time: datetime | None = None
     energy: LevelType | None = None
     size: int | None = None
     quest_id: str | None = None
@@ -1433,7 +1294,7 @@ async def create_task_endpoint(request: TaskRequest) -> dict:
                 quest_id=request.quest_id,
                 status=request.status,
                 deadline=request.deadline,
-                defer_until=request.defer_until,
+                start_time=request.start_time,
                 energy=request.energy,
                 threat_level=request.threat_level,
                 size=request.size,
@@ -1459,7 +1320,7 @@ async def update_task_endpoint(task_id: str, request: TaskPatchRequest) -> dict:
             status=request.status,
             text=request.text,
             deadline=request.deadline,
-            defer_until=request.defer_until,
+            start_time=request.start_time,
             energy=request.energy,
             size=request.size,
             quest_id=request.quest_id,
@@ -1482,6 +1343,7 @@ class QuestRequest(BaseModel):
     quest_line_id: str | None = None
     size: int | None = None
     deadline: datetime | None = None
+    start_time: datetime | None = None
     rewards: list[RewardSpec] | None = None
 
 
@@ -1490,7 +1352,7 @@ class QuestPatchRequest(BaseModel):
     status: StatusType | None = None
     text: str | None = None
     deadline: datetime | None = None
-    defer_until: datetime | None = None
+    start_time: datetime | None = None
     energy: LevelType | None = None
     size: int | None = None
     quest_line_id: str | None = None
@@ -1528,6 +1390,7 @@ async def create_quest_endpoint(request: QuestRequest) -> dict:
                 quest_line_id=request.quest_line_id,
                 size=request.size,
                 deadline=request.deadline,
+                start_time=request.start_time,
             )
         )
     )
@@ -1550,7 +1413,7 @@ async def update_quest_endpoint(quest_id: str, request: QuestPatchRequest) -> di
             status=request.status,
             text=request.text,
             deadline=request.deadline,
-            defer_until=request.defer_until,
+            start_time=request.start_time,
             energy=request.energy,
             size=request.size,
             quest_line_id=request.quest_line_id,
@@ -1569,6 +1432,7 @@ class QuestLineRequest(BaseModel):
     status: StatusType
     text: str = ""
     deadline: datetime | None = None
+    start_time: datetime | None = None
 
 
 class QuestLinePatchRequest(BaseModel):
@@ -1576,7 +1440,7 @@ class QuestLinePatchRequest(BaseModel):
     status: StatusType | None = None
     text: str | None = None
     deadline: datetime | None = None
-    defer_until: datetime | None = None
+    start_time: datetime | None = None
     energy: LevelType | None = None
     size: int | None = None
 
@@ -1606,6 +1470,7 @@ async def create_quest_line_endpoint(request: QuestLineRequest) -> dict:
                 text=request.text,
                 status=request.status,
                 deadline=request.deadline,
+                start_time=request.start_time,
             )
         )
     )
@@ -1624,7 +1489,7 @@ async def update_quest_line_endpoint(
             status=request.status,
             text=request.text,
             deadline=request.deadline,
-            defer_until=request.defer_until,
+            start_time=request.start_time,
             energy=request.energy,
             size=request.size,
         ),

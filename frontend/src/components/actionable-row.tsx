@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { LevelType, Reward } from "../queries/actionables";
-import { ThreatChip, BatteryChip, DueChip } from "./chips";
+import { ThreatChip, BatteryChip, DueChip, StartChip } from "./chips";
 import { RewardBadges } from "./reward-badges";
 
 export type RowButton = {
@@ -33,30 +33,33 @@ function ActionButton({ label, onClick, pending, variant = "default", icon: Icon
   );
 }
 
-function Chips({ threatLevel, energy, deadline, rewards }: { threatLevel?: LevelType; energy?: LevelType; deadline?: string; rewards?: Reward[] }) {
+function Chips({ threatLevel, energy, deadline, startTime, rewards }: { threatLevel?: LevelType; energy?: LevelType; deadline?: string; startTime?: string; rewards?: Reward[] }) {
   return (
     <>
       {threatLevel && <ThreatChip level={threatLevel} />}
       {energy && <BatteryChip level={energy} />}
       {deadline && <DueChip deadlineIso={deadline} />}
+      {startTime && <StartChip startTimeIso={startTime} />}
       <RewardBadges rewards={rewards} />
     </>
   );
 }
 
-export function ActionableLeafRow({ title, threatLevel, energy, deadline, rewards, buttons }: {
+export function ActionableLeafRow({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed }: {
   title: string;
   threatLevel?: LevelType;
   energy?: LevelType;
   deadline?: string;
+  startTime?: string;
   rewards?: Reward[];
   buttons: RowButton[];
+  dimmed?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-1">
+    <div className="flex items-center justify-between gap-4 py-1" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
         <span className="truncate text-sm">{title}</span>
-        <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} rewards={rewards} />
+        <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {buttons.map((b) => <ActionButton key={b.label} {...b} />)}
@@ -65,11 +68,12 @@ export function ActionableLeafRow({ title, threatLevel, energy, deadline, reward
   );
 }
 
-export function ActionableGroupHeader({ title, threatLevel, energy, deadline, rewards, buttons, dimmed, indent = 0 }: {
+export function ActionableGroupHeader({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed, indent = 0 }: {
   title: string;
   threatLevel?: LevelType;
   energy?: LevelType;
   deadline?: string;
+  startTime?: string;
   rewards?: Reward[];
   buttons: RowButton[];
   dimmed?: boolean;
@@ -82,7 +86,7 @@ export function ActionableGroupHeader({ title, threatLevel, energy, deadline, re
     >
       <div className="flex items-center gap-2 min-w-0">
         <span className="truncate font-bold text-sm">{title}</span>
-        <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} rewards={rewards} />
+        <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {buttons.map((b) => <ActionButton key={b.label} {...b} />)}

@@ -5,6 +5,7 @@ import type { Task, Quest, QuestLine } from "../queries/actionables";
 import { useUpdateTask, useUpdateQuest, useUpdateQuestLine } from "../mutations/actionables";
 import { ActionableLeafRow, ActionableGroupHeader, type RowButton } from "./actionable-row";
 import { ActionableEditModal, type EditTarget } from "./actionable-edit-modal";
+import { isFuture } from "../start-time";
 import { AiChat } from "./ai-chat";
 import { PencilSquareIcon, PlayIcon } from "@heroicons/react/24/outline";
 
@@ -29,8 +30,10 @@ function TaskRow({ task, onEdit }: { task: Task; onEdit: () => void }) {
       threatLevel={task.threatLevel}
       energy={task.energy}
       deadline={task.deadline}
+      startTime={task.startTime}
       rewards={task.rewards}
       buttons={buttons}
+      dimmed={isFuture(task.startTime)}
     />
   );
 }
@@ -57,9 +60,10 @@ function QuestSection({ group, onEditQuest, onEditTask }: {
         threatLevel={quest.threatLevel}
         energy={quest.energy}
         deadline={quest.deadline}
+        startTime={quest.startTime}
         rewards={quest.rewards}
         buttons={buttons}
-        dimmed={!primary}
+        dimmed={!primary || isFuture(quest.startTime)}
         indent={1}
       />
       <div className="pl-6">
@@ -94,8 +98,9 @@ function QuestLineSection({ group, onEditQuestLine, onEditQuest, onEditTask }: {
         threatLevel={questLine.threatLevel}
         energy={questLine.energy}
         deadline={questLine.deadline}
+        startTime={questLine.startTime}
         buttons={buttons}
-        dimmed={!primary}
+        dimmed={!primary || isFuture(questLine.startTime)}
       />
       <div className="pl-3">
         {quests.length === 0

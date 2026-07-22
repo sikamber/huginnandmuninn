@@ -8,6 +8,7 @@ class AICallFields(ItemFields):
     response_tokens: int = 0
     total_tokens: int = 0
     messages: str = ""
+    tool_events: str = ""
 
 
 class AICall(AICallFields, table=True):

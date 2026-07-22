@@ -12,6 +12,7 @@ _MIGRATIONS = [
     ("resource", "resource_group", "VARCHAR"),
     ("resource", "maximum", "FLOAT NOT NULL DEFAULT 100"),
     ("resource", "positive", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("aicall", "tool_events", "VARCHAR NOT NULL DEFAULT ''"),
 ]
 
 _BACKFILLS = {
@@ -21,6 +22,12 @@ _BACKFILLS = {
 _DROPPED_COLUMNS = [
     ("questline", "deadline_type"),
     ("quest", "deadline_type"),
+]
+
+_RENAMED_COLUMNS = [
+    ("task", "defer_until", "start_time"),
+    ("quest", "defer_until", "start_time"),
+    ("questline", "defer_until", "start_time"),
 ]
 
 
@@ -33,6 +40,10 @@ def _run_migrations():
             backfill = _BACKFILLS.get((table, column))
             if backfill:
                 conn.execute(backfill)
+    for table, old_column, new_column in _RENAMED_COLUMNS:
+        cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+        if old_column in cols and new_column not in cols:
+            conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old_column} TO {new_column}")
     for table, column in _DROPPED_COLUMNS:
         cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if column in cols:

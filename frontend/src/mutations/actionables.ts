@@ -43,7 +43,7 @@ export function useCreateTask() {
       questId?: string | null
       status?: StatusType
       deadline?: string
-      deferUntil?: string
+      startTime?: string
       energy?: LevelType
       threatLevel?: LevelType
       size?: number
@@ -55,7 +55,7 @@ export function useCreateTask() {
         quest_id: input.questId ?? null,
         status: input.status,
         deadline: input.deadline,
-        defer_until: input.deferUntil,
+        start_time: input.startTime,
         energy: input.energy,
         threat_level: input.threatLevel,
         size: input.size,
@@ -74,7 +74,7 @@ export function useUpdateTask() {
       status?: StatusType
       text?: string
       deadline?: string
-      deferUntil?: string
+      startTime?: string
       energy?: LevelType
       size?: number
       questId?: string | null
@@ -86,7 +86,7 @@ export function useUpdateTask() {
         status: input.status,
         text: input.text,
         deadline: input.deadline,
-        defer_until: input.deferUntil,
+        start_time: input.startTime,
         energy: input.energy,
         size: input.size,
         quest_id: input.questId,
@@ -121,6 +121,7 @@ export function useCreateQuest() {
       questLineId?: string | null
       size?: number
       deadline?: string
+      startTime?: string
       rewards?: RewardInput[]
     }) =>
       request("/quests", "POST", {
@@ -130,6 +131,7 @@ export function useCreateQuest() {
         quest_line_id: input.questLineId ?? null,
         size: input.size,
         deadline: input.deadline,
+        start_time: input.startTime,
         rewards: input.rewards?.map(toRewardSpec),
       }),
     onSuccess: () => invalidateAll(queryClient),
@@ -145,7 +147,7 @@ export function useUpdateQuest() {
       status?: StatusType
       text?: string
       deadline?: string
-      deferUntil?: string
+      startTime?: string
       energy?: LevelType
       size?: number
       questLineId?: string | null
@@ -155,7 +157,7 @@ export function useUpdateQuest() {
         status: input.status,
         text: input.text,
         deadline: input.deadline,
-        defer_until: input.deferUntil,
+        start_time: input.startTime,
         energy: input.energy,
         size: input.size,
         quest_line_id: input.questLineId,
@@ -174,12 +176,14 @@ export function useCreateQuestLine() {
       status: StatusType
       text?: string
       deadline?: string
+      startTime?: string
     }) =>
       request("/quest-lines", "POST", {
         title: input.title,
         status: input.status,
         text: input.text ?? "",
         deadline: input.deadline,
+        start_time: input.startTime,
       }),
     onSuccess: () => invalidateAll(queryClient),
   })
@@ -194,7 +198,7 @@ export function useUpdateQuestLine() {
       status?: StatusType
       text?: string
       deadline?: string
-      deferUntil?: string
+      startTime?: string
       energy?: LevelType
       size?: number
     }) =>
@@ -203,7 +207,7 @@ export function useUpdateQuestLine() {
         status: input.status,
         text: input.text,
         deadline: input.deadline,
-        defer_until: input.deferUntil,
+        start_time: input.startTime,
         energy: input.energy,
         size: input.size,
       }),

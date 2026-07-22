@@ -35,9 +35,9 @@ class ActionableFields(ItemFields):
         description="The energy level/focus required by the item",
     )
     size: int | None = Field(default=None, description="Fibonacci size")
-    defer_until: datetime | None = Field(
+    start_time: datetime | None = Field(
         default=None,
-        description="For hiding a task/item until it is relevant. Use 3 AM as time unless specific time is needed",
+        description="When this item becomes relevant/actionable. Defaults to start of day (00:00) unless a specific time is needed",
     )
     prerequisite_id: str | None = None
     user_review_flag: bool | None = Field(

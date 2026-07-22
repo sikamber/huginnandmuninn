@@ -5,6 +5,7 @@ import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 import { ThreatChip, BatteryChip, DueChip } from "./chips.tsx"
 import { RewardBadges } from "./reward-badges.tsx"
 import { useRewardToast } from "./reward-toast"
+import { isFuture } from "../start-time"
 import { BookmarkSlashIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
@@ -53,7 +54,7 @@ export function TrackedTasks() {
 
   const { tasks } = data ?? { tasks: [] }
 
-  const trackedTasks = tasks.filter(t => t.status === "tracked")
+  const trackedTasks = tasks.filter(t => t.status === "tracked" && !isFuture(t.startTime))
 
   if (!tasks) return null
 

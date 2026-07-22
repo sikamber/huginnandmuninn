@@ -1,8 +1,10 @@
 from __future__ import annotations
+import json
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
 from models import AICall, AICallFields
 from dataaccess import ItemAccess
+from tool_events import extract_tool_events
 
 
 class AICallAccess(ItemAccess[AICall, AICallFields]):
@@ -20,5 +22,6 @@ class AICallAccess(ItemAccess[AICall, AICallFields]):
                 response_tokens=usage.response_tokens or 0,
                 total_tokens=usage.total_tokens or 0,
                 messages=messages,
+                tool_events=json.dumps(extract_tool_events(result)),
             )
         )

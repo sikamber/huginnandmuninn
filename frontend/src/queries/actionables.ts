@@ -24,7 +24,7 @@ type ActionableItemFromAPI = {
   threat_level?: LevelType
   energy?: LevelType
   size?: number
-  defer_until?: string
+  start_time?: string
   prerequisite_id?: string
   user_review_flag?: boolean
   user_review_text?: string
@@ -73,7 +73,7 @@ type ActionableItem = {
   threatLevel?: LevelType
   energy?: LevelType
   size?: number
-  deferUntil?: string
+  startTime?: string
   prerequisiteId?: string
   userReviewFlag?: boolean
   userReviewText?: string
@@ -123,7 +123,7 @@ function toActionableItem(item: ActionableItemFromAPI): ActionableItem {
     threatLevel: item.threat_level,
     energy: item.energy,
     size: item.size,
-    deferUntil: item.defer_until,
+    startTime: item.start_time,
     prerequisiteId: item.prerequisite_id,
     userReviewFlag: item.user_review_flag,
     userReviewText: item.user_review_text,

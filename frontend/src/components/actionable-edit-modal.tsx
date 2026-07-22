@@ -16,7 +16,7 @@ type Form = {
   text: string;
   status: StatusType;
   deadline: string;
-  deferUntil: string;
+  startTime: string;
   energy: LevelType | "";
   size: string;
   threatLevel: LevelType | "";
@@ -29,6 +29,15 @@ function toDateInput(iso?: string): string {
   return iso ? iso.slice(0, 10) : "";
 }
 
+// datetime-local inputs want "YYYY-MM-DDTHH:mm" in local time (not UTC slicing,
+// which toDateInput uses for the date-only deadline field).
+function toDateTimeLocalInput(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function toForm(target: EditTarget): Form {
   const item = target.item;
   return {
@@ -36,7 +45,7 @@ function toForm(target: EditTarget): Form {
     text: item.text,
     status: item.status,
     deadline: toDateInput(item.deadline),
-    deferUntil: toDateInput(item.deferUntil),
+    startTime: toDateTimeLocalInput(item.startTime),
     energy: item.energy ?? "",
     size: item.size != null ? String(item.size) : "",
     threatLevel: target.type === "task" ? (target.item.threatLevel ?? "") : "",
@@ -77,7 +86,7 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
       text: form.text,
       status: form.status,
       deadline: form.deadline || undefined,
-      deferUntil: form.deferUntil || undefined,
+      startTime: form.startTime || undefined,
       energy: form.energy || undefined,
       size: form.size === "" ? undefined : Number(form.size),
     };
@@ -135,8 +144,8 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
           <input type="date" className={inputCls} value={form.deadline} onChange={(e) => set("deadline", e.target.value)} />
         </div>
         <div>
-          <label className={labelCls}>Defer until</label>
-          <input type="date" className={inputCls} value={form.deferUntil} onChange={(e) => set("deferUntil", e.target.value)} />
+          <label className={labelCls}>Start time</label>
+          <input type="datetime-local" className={inputCls} value={form.startTime} onChange={(e) => set("startTime", e.target.value)} />
         </div>
         <div>
           <label className={labelCls}>Size</label>

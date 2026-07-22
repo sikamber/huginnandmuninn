@@ -3,25 +3,28 @@ import { useActiveActionables } from "../queries/actionables.ts"
 import type { Task } from "../queries/actionables"
 import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 
-import { ThreatChip, BatteryChip, DueChip } from "./chips.tsx"
+import { ThreatChip, BatteryChip, DueChip, StartChip } from "./chips.tsx"
 import { RewardBadges } from "./reward-badges.tsx"
 import { useRewardToast } from "./reward-toast"
+import { isLaterToday, isTomorrowOrLater } from "../start-time"
 import { BookmarkIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
 function ContextTaskLine({ task }: { task: Task }) {
-  const { threatLevel, energy, deadline, rewards } = task
+  const { threatLevel, energy, deadline, startTime, rewards } = task
   const completeTask = useCompleteTask()
   const updateTask = useUpdateTask()
   const { notify } = useRewardToast()
+  const dimmed = isLaterToday(startTime)
 
   return (
-    <div className="flex items-center justify-between gap-4">
+    <div className="flex items-center justify-between gap-4" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
         <span className="truncate">{task.title}</span>
         {threatLevel && < ThreatChip level={threatLevel} />}
         {energy && < BatteryChip level={energy} />}
         {deadline && < DueChip deadlineIso={deadline} />}
+        {startTime && <StartChip startTimeIso={startTime} />}
         <RewardBadges rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
@@ -57,13 +60,24 @@ export function ContextTasks() {
   const contextTags = Array.from(
     new Set(
       tasks
-        .filter(t => t.status === "active" || t.status === "tracked")
+        .filter(t => (t.status === "active" || t.status === "tracked") && !isTomorrowOrLater(t.startTime))
         .flatMap(t => t.contextTags ?? [])
     )
   ).sort()
 
   const shownTasks = selectedTag
-    ? tasks.filter(t => t.status === "active" && (t.contextTags ?? []).includes(selectedTag))
+    ? tasks
+      .filter(t => t.status === "active" && (t.contextTags ?? []).includes(selectedTag) && !isTomorrowOrLater(t.startTime))
+      .sort((a, b) => {
+        const aLater = isLaterToday(a.startTime) ? 1 : 0
+        const bLater = isLaterToday(b.startTime) ? 1 : 0
+        if (aLater !== bLater) return aLater - bLater
+        // Both in the "starts later today" group — order by actual start time.
+        if (aLater && a.startTime && b.startTime) {
+          return new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+        }
+        return 0
+      })
     : []
 
   if (!tasks) return null

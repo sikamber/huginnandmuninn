@@ -1,3 +1,4 @@
+import { isFuture } from "../start-time"
 
 const CHIP_BASE = "text-xs px-1.5 py-0.5 rounded ml-1 border";
 
@@ -56,6 +57,26 @@ export function DueChip({ deadlineIso }: { deadlineIso: string }) {
   const variant = days <= 0 ? "danger" : days <= 3 ? "warn" : "neutral";
   return (
     <span className={`${CHIP_BASE} ${CHIP_VARIANT[variant]}`}>
+      {label}
+    </span>
+  );
+}
+
+function daysUntilStart(startIso: string): number {
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const today = startOfDay(new Date());
+  const startDay = startOfDay(new Date(startIso));
+  return Math.round((startDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+// Only ever rendered for a start_time still in the future — items that have
+// already started don't need a "starts..." tag.
+export function StartChip({ startTimeIso }: { startTimeIso: string }) {
+  if (!isFuture(startTimeIso)) return null;
+  const days = daysUntilStart(startTimeIso);
+  const label = days <= 0 ? "starts later today" : days === 1 ? "starts tomorrow" : `starts in ${days}d`;
+  return (
+    <span className={`${CHIP_BASE} ${CHIP_VARIANT.neutral}`}>
       {label}
     </span>
   );

@@ -8,6 +8,7 @@ type AICallFromAPI = {
   response_tokens: number
   total_tokens: number
   messages: string
+  tool_events: string
 }
 
 type LogEntryFromAPI = {
@@ -26,6 +27,7 @@ export type AICall = {
   responseTokens: number
   totalTokens: number
   messages: string
+  toolEvents: string[]
 }
 
 export type LogEntry = {
@@ -41,6 +43,12 @@ export type ActivityItem =
 
 
 function toAICall(item: AICallFromAPI): AICall {
+  let toolEvents: string[] = []
+  try {
+    toolEvents = item.tool_events ? JSON.parse(item.tool_events) : []
+  } catch {
+    toolEvents = []
+  }
   return {
     id: item.id,
     title: item.title,
@@ -49,6 +57,7 @@ function toAICall(item: AICallFromAPI): AICall {
     responseTokens: item.response_tokens,
     totalTokens: item.total_tokens,
     messages: item.messages,
+    toolEvents,
   }
 }
 
