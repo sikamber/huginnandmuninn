@@ -77,7 +77,7 @@ export function useUpdateTask() {
       deferUntil?: string
       energy?: LevelType
       size?: number
-      questId?: string
+      questId?: string | null
       threatLevel?: LevelType
       contextTags?: string[]
     }) =>
@@ -148,7 +148,7 @@ export function useUpdateQuest() {
       deferUntil?: string
       energy?: LevelType
       size?: number
-      questLineId?: string
+      questLineId?: string | null
     }) =>
       request(`/quests/${questId}`, "PATCH", {
         title: input.title,

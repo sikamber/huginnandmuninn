@@ -1,1 +1,12 @@
 @import "tailwindcss";
+
+@keyframes reward-toast-in {
+  from { transform: translateY(0.5rem) scale(0.95); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes reward-toast-out {
+  from { transform: translateY(0) scale(1); opacity: 1; }
+  to { transform: translateY(-0.25rem) scale(0.95); opacity: 0; }
+}
+.reward-toast-enter { animation: reward-toast-in 0.25s ease-out; }
+.reward-toast-exit { animation: reward-toast-out 0.2s ease-in forwards; }

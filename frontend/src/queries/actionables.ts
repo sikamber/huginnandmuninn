@@ -4,6 +4,14 @@ import { useMemo } from "react"
 export type StatusType = "available" | "active" | "tracked" | "done" | "evaluated"
 export type LevelType = "low" | "medium" | "high"
 
+type RewardFromAPI = {
+  id: string
+  skill_id?: string
+  resource_id?: string
+  amount: number
+  granted_at?: string
+}
+
 type ActionableItemFromAPI = {
   id: string
   title: string
@@ -21,6 +29,7 @@ type ActionableItemFromAPI = {
   user_review_flag?: boolean
   user_review_text?: string
   last_user_review: string
+  rewards?: RewardFromAPI[]
 }
 
 type QuestLineFromAPI = ActionableItemFromAPI
@@ -44,6 +53,14 @@ type ActionablesResponse = {
 // Everything past the translation step below works with these, never the
 // *FromAPI types above.
 
+export type Reward = {
+  id: string
+  skillId?: string
+  resourceId?: string
+  amount: number
+  grantedAt?: string
+}
+
 type ActionableItem = {
   id: string
   title: string
@@ -61,6 +78,7 @@ type ActionableItem = {
   userReviewFlag?: boolean
   userReviewText?: string
   lastUserReview: string
+  rewards?: Reward[]
 }
 
 export type QuestLine = ActionableItem
@@ -82,6 +100,16 @@ type ActionablesData = {
 
 // --- FromAPI -> camelCase translation ------------------------------------
 
+function toReward(item: RewardFromAPI): Reward {
+  return {
+    id: item.id,
+    skillId: item.skill_id,
+    resourceId: item.resource_id,
+    amount: item.amount,
+    grantedAt: item.granted_at,
+  }
+}
+
 function toActionableItem(item: ActionableItemFromAPI): ActionableItem {
   return {
     id: item.id,
@@ -100,6 +128,7 @@ function toActionableItem(item: ActionableItemFromAPI): ActionableItem {
     userReviewFlag: item.user_review_flag,
     userReviewText: item.user_review_text,
     lastUserReview: item.last_user_review,
+    rewards: item.rewards?.map(toReward),
   }
 }
 

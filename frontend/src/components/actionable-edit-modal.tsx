@@ -1,0 +1,196 @@
+import { useState } from "react";
+import type { Task, Quest, QuestLine, StatusType, LevelType } from "../queries/actionables";
+import { useUpdateTask, useUpdateQuest, useUpdateQuestLine } from "../mutations/actionables";
+import { Modal } from "./modal";
+
+export type EditTarget =
+  | { type: "task"; item: Task }
+  | { type: "quest"; item: Quest }
+  | { type: "questLine"; item: QuestLine };
+
+const STATUS_OPTIONS: StatusType[] = ["available", "active", "tracked", "done", "evaluated"];
+const LEVEL_OPTIONS: LevelType[] = ["low", "medium", "high"];
+
+type Form = {
+  title: string;
+  text: string;
+  status: StatusType;
+  deadline: string;
+  deferUntil: string;
+  energy: LevelType | "";
+  size: string;
+  threatLevel: LevelType | "";
+  questId: string;
+  contextTags: string;
+  questLineId: string;
+};
+
+function toDateInput(iso?: string): string {
+  return iso ? iso.slice(0, 10) : "";
+}
+
+function toForm(target: EditTarget): Form {
+  const item = target.item;
+  return {
+    title: item.title,
+    text: item.text,
+    status: item.status,
+    deadline: toDateInput(item.deadline),
+    deferUntil: toDateInput(item.deferUntil),
+    energy: item.energy ?? "",
+    size: item.size != null ? String(item.size) : "",
+    threatLevel: target.type === "task" ? (target.item.threatLevel ?? "") : "",
+    questId: target.type === "task" ? (target.item.questId ?? "") : "",
+    contextTags: target.type === "task" ? (target.item.contextTags ?? []).join(", ") : "",
+    questLineId: target.type === "quest" ? (target.item.questLineId ?? "") : "",
+  };
+}
+
+function onMutationError(err: Error) {
+  alert(`Request failed: ${err.message}`);
+}
+
+const inputCls = "w-full text-sm px-2 py-1 rounded border border-gray-600 bg-gray-800 text-gray-100";
+const labelCls = "block text-xs text-gray-400 mb-0.5 mt-2";
+
+export function ActionableEditModal({ target, allQuests, allQuestLines, onClose }: {
+  target: EditTarget;
+  allQuests: Quest[];
+  allQuestLines: QuestLine[];
+  onClose: () => void;
+}) {
+  const [form, setForm] = useState<Form>(() => toForm(target));
+  const updateTask = useUpdateTask();
+  const updateQuest = useUpdateQuest();
+  const updateQuestLine = useUpdateQuestLine();
+
+  const pending = updateTask.isPending || updateQuest.isPending || updateQuestLine.isPending;
+
+  function set<K extends keyof Form>(key: K, value: Form[K]) {
+    setForm((f) => ({ ...f, [key]: value }));
+  }
+
+  function save() {
+    if (!form.title.trim()) return;
+    const shared = {
+      title: form.title.trim(),
+      text: form.text,
+      status: form.status,
+      deadline: form.deadline || undefined,
+      deferUntil: form.deferUntil || undefined,
+      energy: form.energy || undefined,
+      size: form.size === "" ? undefined : Number(form.size),
+    };
+
+    if (target.type === "task") {
+      updateTask.mutate({
+        taskId: target.item.id,
+        ...shared,
+        threatLevel: form.threatLevel || undefined,
+        questId: form.questId === "" ? null : form.questId,
+        contextTags: form.contextTags.trim() === "" ? [] : form.contextTags.split(",").map((t) => t.trim()).filter(Boolean),
+      }, { onSuccess: onClose, onError: onMutationError });
+    } else if (target.type === "quest") {
+      updateQuest.mutate({
+        questId: target.item.id,
+        ...shared,
+        questLineId: form.questLineId === "" ? null : form.questLineId,
+      }, { onSuccess: onClose, onError: onMutationError });
+    } else {
+      updateQuestLine.mutate({
+        questLineId: target.item.id,
+        ...shared,
+      }, { onSuccess: onClose, onError: onMutationError });
+    }
+  }
+
+  const title = target.type === "task" ? "Edit task" : target.type === "quest" ? "Edit quest" : "Edit questline";
+
+  return (
+    <Modal onClose={onClose}>
+      <div className="font-bold text-sm mb-2">{title}</div>
+
+      <label className={labelCls}>Title</label>
+      <input className={inputCls} value={form.title} onChange={(e) => set("title", e.target.value)} />
+
+      <label className={labelCls}>Text</label>
+      <textarea className={inputCls} rows={3} value={form.text} onChange={(e) => set("text", e.target.value)} />
+
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className={labelCls}>Status</label>
+          <select className={inputCls} value={form.status} onChange={(e) => set("status", e.target.value as StatusType)}>
+            {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className={labelCls}>Energy</label>
+          <select className={inputCls} value={form.energy} onChange={(e) => set("energy", e.target.value as LevelType | "")}>
+            <option value="">none</option>
+            {LEVEL_OPTIONS.map((l) => <option key={l} value={l}>{l}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className={labelCls}>Deadline</label>
+          <input type="date" className={inputCls} value={form.deadline} onChange={(e) => set("deadline", e.target.value)} />
+        </div>
+        <div>
+          <label className={labelCls}>Defer until</label>
+          <input type="date" className={inputCls} value={form.deferUntil} onChange={(e) => set("deferUntil", e.target.value)} />
+        </div>
+        <div>
+          <label className={labelCls}>Size</label>
+          <input className={inputCls} value={form.size} onChange={(e) => set("size", e.target.value)} />
+        </div>
+        {target.type === "task" && (
+          <div>
+            <label className={labelCls}>Threat</label>
+            <select className={inputCls} value={form.threatLevel} onChange={(e) => set("threatLevel", e.target.value as LevelType | "")}>
+              <option value="">none</option>
+              {LEVEL_OPTIONS.map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {target.type === "task" && (
+        <>
+          <label className={labelCls}>Quest</label>
+          <select className={inputCls} value={form.questId} onChange={(e) => set("questId", e.target.value)}>
+            <option value="">None</option>
+            {allQuests.map((q) => <option key={q.id} value={q.id}>{q.title}</option>)}
+          </select>
+
+          <label className={labelCls}>Context tags (comma separated)</label>
+          <input className={inputCls} value={form.contextTags} onChange={(e) => set("contextTags", e.target.value)} />
+        </>
+      )}
+
+      {target.type === "quest" && (
+        <>
+          <label className={labelCls}>Questline</label>
+          <select className={inputCls} value={form.questLineId} onChange={(e) => set("questLineId", e.target.value)}>
+            <option value="">None</option>
+            {allQuestLines.map((ql) => <option key={ql.id} value={ql.id}>{ql.title}</option>)}
+          </select>
+        </>
+      )}
+
+      <div className="flex justify-end gap-2 mt-4">
+        <button
+          onClick={onClose}
+          className="text-xs px-3 py-1.5 rounded border border-gray-600 bg-gray-700 text-gray-200 hover:bg-gray-600"
+        >
+          Cancel
+        </button>
+        <button
+          onClick={save}
+          disabled={pending}
+          className="text-xs px-3 py-1.5 rounded border border-blue-300 bg-blue-100 text-blue-800 hover:bg-blue-200 disabled:opacity-50"
+        >
+          {pending ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </Modal>
+  );
+}

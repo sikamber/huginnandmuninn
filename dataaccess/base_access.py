@@ -173,3 +173,8 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
             (col(cls.db_model.user_review_flag).is_(True)),
             status=["available", "active"],
         )
+
+    @classmethod
+    def list_unevaluated(cls) -> list[M]:
+        """Items marked done by the user but not yet confirmed by the nightly review."""
+        return cls.list(col(cls.db_model.status) == "done")

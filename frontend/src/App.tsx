@@ -7,44 +7,47 @@ import remarkGfm from "remark-gfm";
 import Sidebar from "./components/sidebar";
 import { AiChat } from "./components/ai-chat";
 import { SettingsPage } from "./components/settings-page";
-import { ProgressPage } from "./components/progress-page";
 import { TrackedTasks } from "./components/tracked-tasks";
+import { ContextTasks } from "./components/context-tasks";
 import { ResourceOverview } from "./components/resource-overview";
+import { QuestLogPage } from "./components/quest-log-page";
+import { AvailableQuestsPage } from "./components/available-quests-page";
+import { RewardToastProvider } from "./components/reward-toast";
 
 
-interface TaskData {
-  id: string;
-  title: string;
-  threat_level: "high" | "medium" | "low";
-  energy?: string;
-  due_days?: number;
-}
+// interface TaskData {
+//   id: string;
+//   title: string;
+//   threat_level: "high" | "medium" | "low";
+//   energy?: string;
+//   due_days?: number;
+// }
 
-interface QuestData {
-  id: string;
-  title: string;
-  status: string;
-  tasks: TaskData[];
-}
+// interface QuestData {
+//   id: string;
+//   title: string;
+//   status: string;
+//   tasks: TaskData[];
+// }
 
-interface QuestLineData {
-  id: string;
-  title: string;
-  quests: QuestData[];
-}
+// interface QuestLineData {
+//   id: string;
+//   title: string;
+//   quests: QuestData[];
+// }
 
-interface QuestOverviewData {
-  quest_lines: QuestLineData[];
-  standalone_quests: QuestData[];
-  questless_tasks: TaskData[];
-  hidden: number;
-  deferred: number;
-}
+// interface QuestOverviewData {
+//   quest_lines: QuestLineData[];
+//   standalone_quests: QuestData[];
+//   questless_tasks: TaskData[];
+//   hidden: number;
+//   deferred: number;
+// }
 
-interface DashboardGroup {
-  tag: string;
-  tasks: TaskData[];
-}
+// interface DashboardGroup {
+//   tag: string;
+//   tasks: TaskData[];
+// }
 
 interface ReviewSubItem {
   id: string;
@@ -92,68 +95,67 @@ interface ReviewState {
 
 // ---- Chip helpers ----------------------------------------------------------
 
-
-function TaskRow({ t }: { t: TaskData }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", padding: "0.25rem 0", flexWrap: "wrap" }}>
-      <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>{t.title}</span>
-      <ThreatChip level={t.threat_level} />
-      {t.energy && <Battery level={t.energy} />}
-      {t.due_days != null && <DueChip days={t.due_days} />}
-    </div>
-  );
-}
-
-function QuestBlock({ q }: { q: QuestData }) {
-  return (
-    <div style={{ marginBottom: "0.75rem" }}>
-      <div style={{ fontWeight: 600, fontSize: "0.85rem", color: "var(--c-text-secondary)", marginBottom: "0.25rem" }}>{q.title}</div>
-      {q.tasks.length === 0
-        ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem", paddingLeft: "0.75rem" }}>no tasks</div>
-        : q.tasks.map(t => <div key={t.id} style={{ paddingLeft: "0.75rem" }}><TaskRow t={t} /></div>)
-      }
-    </div>
-  );
-}
-
-function QuestOverview({ data }: { data: QuestOverviewData }) {
-  const empty = data.quest_lines.length === 0 && data.standalone_quests.length === 0 && data.questless_tasks.length === 0;
-
-  return (
-    <div style={{ fontSize: "0.9rem" }}>
-      {empty && <div style={{ color: "var(--c-text-muted)" }}>No quests in this view.</div>}
-
-      {data.quest_lines.map(ql => (
-        <div key={ql.id} style={{ marginBottom: "1.25rem" }}>
-          <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", borderBottom: "1px solid var(--c-border)", paddingBottom: "0.2rem", color: "var(--c-text-primary)" }}>{ql.title}</div>
-          {ql.quests.length === 0
-            ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no active quests</div>
-            : ql.quests.map(q => <QuestBlock key={q.id} q={q} />)
-          }
-        </div>
-      ))}
-
-      {data.standalone_quests.map(q => (
-        <div key={q.id} style={{ marginBottom: "1.25rem" }}>
-          <QuestBlock q={q} />
-        </div>
-      ))}
-
-      {data.questless_tasks.length > 0 && (
-        <div style={{ marginBottom: "1.25rem" }}>
-          <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", borderBottom: "1px solid var(--c-border)", paddingBottom: "0.2rem", color: "var(--c-text-primary)" }}>Unassigned tasks</div>
-          {data.questless_tasks.map(t => <TaskRow key={t.id} t={t} />)}
-        </div>
-      )}
-
-      {(data.hidden > 0 || data.deferred > 0) && (
-        <div style={{ color: "var(--c-text-dim)", fontSize: "0.75rem", marginTop: "0.5rem" }}>
-          {[data.hidden > 0 && `${data.hidden} hidden by energy filter`, data.deferred > 0 && `${data.deferred} deferred`].filter(Boolean).join(", ")}
-        </div>
-      )}
-    </div>
-  );
-}
+// function TaskRow({ t }: { t: TaskData }) {
+//   return (
+//     <div style={{ display: "flex", alignItems: "center", padding: "0.25rem 0", flexWrap: "wrap" }}>
+//       <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>{t.title}</span>
+//       <ThreatChip level={t.threat_level} />
+//       {t.energy && <Battery level={t.energy} />}
+//       {t.due_days != null && <DueChip days={t.due_days} />}
+//     </div>
+//   );
+// }
+//
+// function QuestBlock({ q }: { q: QuestData }) {
+//   return (
+//     <div style={{ marginBottom: "0.75rem" }}>
+//       <div style={{ fontWeight: 600, fontSize: "0.85rem", color: "var(--c-text-secondary)", marginBottom: "0.25rem" }}>{q.title}</div>
+//       {q.tasks.length === 0
+//         ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem", paddingLeft: "0.75rem" }}>no tasks</div>
+//         : q.tasks.map(t => <div key={t.id} style={{ paddingLeft: "0.75rem" }}><TaskRow t={t} /></div>)
+//       }
+//     </div>
+//   );
+// }
+//
+// function QuestOverview({ data }: { data: QuestOverviewData }) {
+//   const empty = data.quest_lines.length === 0 && data.standalone_quests.length === 0 && data.questless_tasks.length === 0;
+//
+//   return (
+//     <div style={{ fontSize: "0.9rem" }}>
+//       {empty && <div style={{ color: "var(--c-text-muted)" }}>No quests in this view.</div>}
+//
+//       {data.quest_lines.map(ql => (
+//         <div key={ql.id} style={{ marginBottom: "1.25rem" }}>
+//           <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", borderBottom: "1px solid var(--c-border)", paddingBottom: "0.2rem", color: "var(--c-text-primary)" }}>{ql.title}</div>
+//           {ql.quests.length === 0
+//             ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no active quests</div>
+//             : ql.quests.map(q => <QuestBlock key={q.id} q={q} />)
+//           }
+//         </div>
+//       ))}
+//
+//       {data.standalone_quests.map(q => (
+//         <div key={q.id} style={{ marginBottom: "1.25rem" }}>
+//           <QuestBlock q={q} />
+//         </div>
+//       ))}
+//
+//       {data.questless_tasks.length > 0 && (
+//         <div style={{ marginBottom: "1.25rem" }}>
+//           <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", borderBottom: "1px solid var(--c-border)", paddingBottom: "0.2rem", color: "var(--c-text-primary)" }}>Unassigned tasks</div>
+//           {data.questless_tasks.map(t => <TaskRow key={t.id} t={t} />)}
+//         </div>
+//       )}
+//
+//       {(data.hidden > 0 || data.deferred > 0) && (
+//         <div style={{ color: "var(--c-text-dim)", fontSize: "0.75rem", marginTop: "0.5rem" }}>
+//           {[data.hidden > 0 && `${data.hidden} hidden by energy filter`, data.deferred > 0 && `${data.deferred} deferred`].filter(Boolean).join(", ")}
+//         </div>
+//       )}
+//     </div>
+//   );
+// }
 
 // ---- Inbox -----------------------------------------------------------------
 
@@ -546,7 +548,8 @@ export const MODES = [
   { id: "inbox", label: "Inbox", component: InboxPage },
   { id: "review", label: "Review", component: ReviewPage },
   //{ id: "quests", label: "Quests", component: Quests },
-  { id: "progress", label: "Progress", component: ProgressPage },
+  { id: "quest-log", label: "Quest Log", component: QuestLogPage },
+  { id: "available-quests", label: "Available Quests", component: AvailableQuestsPage },
   { id: "settings", label: "Settings", component: SettingsPage }
 ] as const
 
@@ -564,30 +567,33 @@ export default function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex min-h-screen bg-gray-900 text-gray-100">
-        <Sidebar mode={mode} onModeChange={setMode} energy={energy} onToggleEnergy={setEnergy} />
+      <RewardToastProvider>
+        <div className="flex min-h-screen bg-gray-900 text-gray-100">
+          <Sidebar mode={mode} onModeChange={setMode} energy={energy} onToggleEnergy={setEnergy} />
 
-        <div className="max-w-2xl mx-auto p-4 font-sans">
-          {/* header */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
-            <h1 style={{ margin: 0, fontSize: "1.4rem", color: "var(--c-text-primary)" }}>Muninn</h1>
-            <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+          <div className="max-w-2xl mx-auto p-4 font-sans">
+            {/* header */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+              <h1 style={{ margin: 0, fontSize: "1.4rem", color: "var(--c-text-primary)" }}>Muninn</h1>
+              <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+              </div>
             </div>
-          </div>
 
-          {MODES.map((m) => {
-            const Component = m.component
-            return (
-              <div key={m.id} className={m.id === mode ? "" : "hidden"}><Component {...pageProps} /></div>
-            )
-          })}
+            {MODES.map((m) => {
+              const Component = m.component
+              return (
+                <div key={m.id} className={m.id === mode ? "" : "hidden"}><Component {...pageProps} /></div>
+              )
+            })}
+          </div>
+          <div className="flex flex-col">
+            <TrackedTasks />
+            <ContextTasks />
+            <ResourceOverview />
+          </div>
         </div>
-        <div className="flex flex-col">
-          <TrackedTasks />
-          <ResourceOverview />
-        </div>
-      </div>
-      {import.meta.env.DEV && <ReactQueryDevtools />}
+        {import.meta.env.DEV && <ReactQueryDevtools />}
+      </RewardToastProvider>
     </QueryClientProvider>
   );
 }

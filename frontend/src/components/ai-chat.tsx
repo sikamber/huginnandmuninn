@@ -1,7 +1,10 @@
 import { useState, useRef, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Energy } from "./sidebar"
+import { actionablesKey } from "../queries/actionables"
+import { gamificationsKey } from "../queries/gamifications"
 
 interface AiMessage {
   role: "user" | "assistant" | "tool";
@@ -9,8 +12,11 @@ interface AiMessage {
   historyContent?: string;
 }
 
+// Mirrors chat_deps.HttpChatMode on the backend — keep in sync.
+export type AiChatMode = "inbox" | "review" | "quest-log" | "available-quests" | "progress";
+
 interface AiChatProps {
-  mode: string;
+  mode: AiChatMode;
   energy: Energy | null;
   getContext?: () => string;
   onRefresh?: () => void;
@@ -21,6 +27,7 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
 
@@ -68,7 +75,11 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
         ...(tool_events ?? []).map((e: string) => ({ role: "tool" as const, content: e })),
         { role: "assistant", content: response },
       ]);
-      if (tool_events?.length > 0) onRefresh?.();
+      if (tool_events?.length > 0) {
+        queryClient.invalidateQueries({ queryKey: actionablesKey });
+        queryClient.invalidateQueries({ queryKey: gamificationsKey });
+        onRefresh?.();
+      }
     } finally {
       setLoading(false);
     }

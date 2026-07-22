@@ -1,13 +1,18 @@
 import { useActiveActionables } from "../queries/actionables.ts"
 import type { Task } from "../queries/actionables";
-import { useCompleteTask } from "../mutations/actionables.ts"
+import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 
 import { ThreatChip, BatteryChip, DueChip } from "./chips.tsx"
+import { RewardBadges } from "./reward-badges.tsx"
+import { useRewardToast } from "./reward-toast"
+import { BookmarkSlashIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
 function TrackedTaskLine({ task }: { task: Task }) {
-  const { threatLevel, energy, deadline } = task
+  const { threatLevel, energy, deadline, rewards } = task
   const completeTask = useCompleteTask()
+  const updateTask = useUpdateTask()
+  const { notify } = useRewardToast()
 
   return (
     <div className="flex items-center justify-between gap-4">
@@ -16,14 +21,26 @@ function TrackedTaskLine({ task }: { task: Task }) {
         {threatLevel && < ThreatChip level={threatLevel} />}
         {energy && < BatteryChip level={energy} />}
         {deadline && < DueChip deadlineIso={deadline} />}
+        <RewardBadges rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
         <button
-          onClick={() => completeTask.mutate(task.id)}
-          disabled={completeTask.isPending}
-          className="text-xs px-2 py-1 rounded border border-green-300 bg-green-100 text-green-800 hover:bg-green-200 disabled:opacity-50 disabled:cursor-not-allowed"
+          onClick={() => updateTask.mutate({ taskId: task.id, status: "active" })}
+          disabled={updateTask.isPending}
+          title="Untrack"
+          aria-label="Untrack"
+          className="px-1.5 py-1 rounded border border-gray-500 bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {completeTask.isPending ? "…" : "Complete"}
+          {updateTask.isPending ? "…" : <BookmarkSlashIcon className="w-4 h-4" />}
+        </button>
+        <button
+          onClick={() => completeTask.mutate(task.id, { onSuccess: () => notify(task.title, task.rewards) })}
+          disabled={completeTask.isPending}
+          title="Complete"
+          aria-label="Complete"
+          className="px-1.5 py-1 rounded border border-green-300 bg-green-100 text-green-800 hover:bg-green-200 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {completeTask.isPending ? "…" : <CheckIcon className="w-4 h-4" />}
         </button>
       </div>
     </div>

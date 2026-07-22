@@ -28,10 +28,6 @@ class TaskAccess(ActionableAccess[Task, TaskFields]):
         return super().list(*filters, status=status, notstatus=notstatus, **kwargs)
 
     @classmethod
-    def list_unevaluated(cls):
-        return cls.list(col(Task.status) == "done")
-
-    @classmethod
     def list_by_quest(cls, quest_id: str) -> list[Task]:
         return TaskAccess.list(col(Task.quest_id) == quest_id)
 

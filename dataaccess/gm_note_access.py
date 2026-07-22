@@ -14,6 +14,7 @@ class GMNoteAccess(ItemAccess[GMNote, GMNoteFields]):
     @classmethod
     def list_time_triggered(cls) -> list[GMNote]:
         return cls.list(
+            col(GMNote.trigger_type) == "time",
             col(GMNote.trigger_date) <= date.today(),
         )
 

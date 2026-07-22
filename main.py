@@ -19,7 +19,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
-from pydantic_ai import Agent
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -42,6 +42,7 @@ from backup import (
     import_data as apply_import_data,
 )
 from cache import response_cache
+from chat_deps import ChatDeps, ChatMode, HttpChatMode
 from database import create_tables
 from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, RegenMode, level_progress
 from models import (
@@ -99,12 +100,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-agent = Agent("anthropic:claude-sonnet-4-6")
+agent = Agent("anthropic:claude-sonnet-4-6", deps_type=ChatDeps)
 
-
-@agent.system_prompt
-def static_prompt() -> str:
-    return """You are a personal assistant that helps the user manage their work.
+CORE_PROMPT = """You are a personal assistant that helps the user manage their work.
 
 ## Structure
 - **Task**: a single action. Can stand alone or belong to a Quest. Tasks never belong directly to a Quest Line.
@@ -119,10 +117,12 @@ def static_prompt() -> str:
 - **evaluated**: confirmed complete by the nightly review job
 
 ## Fields
-These fields apply to tasks, quests, AND quest lines unless noted:
+These fields apply to tasks, quests, AND quest lines unless noted. Tool docstrings don't repeat
+these definitions, so treat this section as the canonical reference for what each value means:
 - `text`: description / static notes about the item
 - `deadline`: userfacing deadline (date and time)
-- `defer_until`: hide from radar/quest overview until this date
+- `defer_until`: intended to hide the item from radar/quest overviews until this date — note this
+  is not yet enforced by any listing, so treat it as a marker of intent rather than a real filter
 - `energy`: low / medium / high — context needed to engage with this item
 - `threat_level` (tasks and inbox items): high / medium (default) / low — urgency/importance. Inbox items starting with "!" are automatically high priority, "!!" critical.
 - `size`: Fibonacci size (1, 2, 3, 5, 8, 13, 21)
@@ -134,11 +134,11 @@ These fields apply to tasks, quests, AND quest lines unless noted:
 GM notes are your working memory: observations, hunches, and follow-up instructions attached to a
 task, quest, or quest line (`target_id`). Use create_gm_note / update_gm_note / list_gm_notes.
 - `trigger_type`:
-  - `time`: act on this note once `trigger_date` is reached (checked nightly for tasks)
-  - `mark_done`: act on this note once the target task is marked done (checked nightly)
+  - `time`: act once `trigger_date` is reached — checked nightly across tasks, quests, and quest lines
+  - `mark_done`: act once the target (task, quest, or quest line) is marked done — checked nightly
   - `review`: surfaced as context during interactive user review, no automatic trigger
 - `note_type`:
-  - `regularcheckin`: the nightly job ensures every unfinished task has one of these — don't create your own
+  - `regularcheckin`: the nightly job ensures every unfinished task, quest, and quest line has one of these — don't create your own
   - `recurring`: instructions for recreating a recurring task
   - `other`: anything else
 - Deactivate a note (`update_gm_note(is_active=False)`) once you've acted on it.
@@ -173,19 +173,47 @@ set_rewards; they are granted automatically when the item is marked done:
   user spends; use update_resource only for setup or corrections the user asks for.
 - Create or propose new skills, trees, or resources only with the user's agreement.
 
-## General behaviour
-- Summarise meaningfully — don't just read lists back.
-- Do not use emojis or emoticons.
-- For initial overviews, use data already in context — do not call list_tasks unless the user explicitly asks.
-- When creating a quest or quest line, `status` is required — choose available/active/tracked/done based on what the user said and confirm before creating.
-- When the user says goodbye, create or update subjects to capture anything worth remembering. Ask if unsure.
-- When helping with a specific review item, the user controls advancing to the next item via the interface — do not call mark_reviewed yourself. Just help with what was asked and stop.
-- After calling tools, do not describe what the tools did in your response — the interface shows tool events separately. Focus your response on analysis, next steps, or answering the user's question.
-
 ## Radar rules
 - Flag any quest line with no quests at status 'active' or 'tracked' — it may be stalled.
 - Flag any tracked quest with no tasks.
 - Suggest archiving quests or quest lines with no activity and no upcoming deadlines."""
+
+
+def _general_behaviour(mode: ChatMode) -> str:
+    """The one section that actually differs by mode. Kept as a plain function
+    (not another triple-quoted block) so the branching is visible at a glance
+    rather than buried in prose."""
+    interactive = mode != "nightly_review"
+    lines = [
+        "## General behaviour",
+        "- Summarise meaningfully — don't just read lists back.",
+        "- Do not use emojis or emoticons.",
+        "- For initial overviews, use data already in context — do not call list_tasks unless the user explicitly asks.",
+        "- When creating a quest or quest line, choose a deliberate status (available/active/tracked/done) based on what the user said, and confirm before creating.",
+    ]
+    if interactive:
+        lines.append(
+            "- When the user says goodbye, create or update subjects to capture anything worth remembering. Ask if unsure."
+        )
+        lines.append(
+            "- After calling tools, do not describe what the tools did in your response — the interface shows tool events separately. Focus your response on analysis, next steps, or answering the user's question."
+        )
+    else:
+        lines.append(
+            "- This is the unattended nightly review, not a conversation — there is no user to ask. "
+            "Your final text output is saved directly as the inbox report, so do describe what you did "
+            "and why, per the instructions in the user prompt below."
+        )
+    if mode == "review":
+        lines.append(
+            "- When helping with a specific review item, the user controls advancing to the next item via the interface — do not call mark_reviewed yourself. Just help with what was asked and stop."
+        )
+    return "\n".join(lines)
+
+
+@agent.system_prompt
+def static_prompt(ctx: RunContext[ChatDeps]) -> str:
+    return CORE_PROMPT + "\n\n" + _general_behaviour(ctx.deps.mode)
 
 
 @agent.system_prompt
@@ -274,10 +302,7 @@ async def create_task(
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a single action. Tasks belong to quests (quest_id), never directly to quest lines.
-    status: available / active / tracked / done / evaluated (default active).
-    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21. threat_level: high / medium (default) / low.
-    rewards: skill XP / resource amounts granted when the task is marked done — see the
-    gamification guidance for how to size them."""
+    rewards (if any) are granted automatically once the task is marked done."""
     response_cache.invalidate()
     result = compact(
         TaskAccess.create(
@@ -334,8 +359,7 @@ async def update_task(
     threat_level: LevelType | None = None,
     context_tags: list[str] | None = None,
 ) -> dict | None:
-    """Update any fields on a task. Valid statuses: available, active, tracked, done, evaluated.
-    threat_level: high / medium / low. context_tags: list of context strings for the dashboard (pass [] to clear)."""
+    """Update any fields on a task."""
     response_cache.invalidate()
     result = TaskAccess.update(
         task_id,
@@ -369,9 +393,8 @@ async def create_quest(
     deadline: datetime | None = None,
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
-    """Create a multi-step outcome. status is required — choose: available, active, tracked, or done.
-    Size uses Fibonacci scale: 1, 2, 3, 5, 8, 13, 21.
-    rewards: completion bonus granted when the quest is marked done, on top of its tasks' rewards."""
+    """Create a multi-step outcome. rewards (if any) are a completion bonus granted on top of
+    its tasks' rewards once the quest is marked done."""
     response_cache.invalidate()
     result = compact(
         QuestAccess.create(
@@ -421,7 +444,7 @@ async def update_quest(
     size: int | None = None,
     quest_line_id: str | None = None,
 ) -> dict | None:
-    """Update any fields on a quest. Valid statuses: available, active, tracked, done, evaluated."""
+    """Update any fields on a quest."""
     response_cache.invalidate()
     result = QuestAccess.update(
         quest_id,
@@ -450,7 +473,7 @@ async def create_quest_line(
     text: str | None = None,
     deadline: datetime | None = None,
 ) -> dict:
-    """Create a long-running project. status is required — choose: available, active, tracked, or done."""
+    """Create a long-running project."""
     response_cache.invalidate()
     return compact(
         QuestLineAccess.create(
@@ -490,7 +513,7 @@ async def update_quest_line(
     energy: LevelType | None = None,
     size: int | None = None,
 ) -> dict | None:
-    """Update any fields on a quest line. Valid statuses: available, active, tracked, done, evaluated."""
+    """Update any fields on a quest line."""
     response_cache.invalidate()
     result = QuestLineAccess.update(
         quest_line_id,
@@ -1190,7 +1213,7 @@ class ChatRequest(BaseModel):
     message: str
     history: list[HistoryMessage] = []
     energy_level: str | None = None
-    mode: str | None = None
+    mode: HttpChatMode
 
 
 class ChatResponse(BaseModel):
@@ -1321,22 +1344,31 @@ class InitialRequest(BaseModel):
 async def actionables_data(
     status: str = "unfinished", recent_completed_days: int | None = 30
 ) -> dict:
+    quest_lines = QuestLineAccess.list(
+        status=status, recent_completed_days=recent_completed_days
+    )
+    quests = QuestAccess.list(
+        status=status, recent_completed_days=recent_completed_days
+    )
+    tasks = TaskAccess.list(
+        status=status, recent_completed_days=recent_completed_days
+    )
+
+    rewards_by_target: dict[str, list] = {}
+    for reward in RewardAccess.list_for_targets(
+        [q.id for q in quests] + [t.id for t in tasks]
+    ):
+        rewards_by_target.setdefault(reward.target_id, []).append(reward)
+
+    def with_rewards(item) -> dict:
+        result = compact(item)
+        result["rewards"] = compact_list(rewards_by_target.get(item.id, []))
+        return result
+
     return {
-        "quest_lines": compact_list(
-            QuestLineAccess.list(
-                status=status, recent_completed_days=recent_completed_days
-            )
-        ),
-        "quests": compact_list(
-            QuestAccess.list(
-                status=status, recent_completed_days=recent_completed_days
-            )
-        ),
-        "tasks": compact_list(
-            TaskAccess.list(
-                status=status, recent_completed_days=recent_completed_days
-            )
-        ),
+        "quest_lines": compact_list(quest_lines),
+        "quests": [with_rewards(q) for q in quests],
+        "tasks": [with_rewards(t) for t in tasks],
     }
 
 
@@ -1754,6 +1786,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
         message,
         message_history=history,
         model_settings=CACHE_SETTINGS,
+        deps=ChatDeps(mode=request.mode),
     )
     log_run("chat", result)
     AICallAccess.log("chat", result)

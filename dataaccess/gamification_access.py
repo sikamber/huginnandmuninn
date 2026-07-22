@@ -129,6 +129,12 @@ class RewardAccess(ItemAccess[Reward, RewardFields]):
         return cls.list(col(Reward.target_id) == target_id)
 
     @classmethod
+    def list_for_targets(cls, target_ids: list[str]) -> list[Reward]:
+        if not target_ids:
+            return []
+        return cls.list(col(Reward.target_id).in_(target_ids))
+
+    @classmethod
     def set_for_target(cls, target_id: str, rewards: list[RewardFields]) -> list[Reward]:
         """Replace the (ungranted) rewards on a task or quest. Granted rewards
         are immutable history and stay untouched. If the target is already
