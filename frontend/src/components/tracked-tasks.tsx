@@ -2,7 +2,7 @@ import { useActiveActionables } from "../queries/actionables.ts"
 import type { Task } from "../queries/actionables";
 import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 
-import { ThreatChip, BatteryChip, DueChip } from "./chips.tsx"
+import { BatteryChip, DueChip } from "./chips.tsx"
 import { RewardBadges } from "./reward-badges.tsx"
 import { useRewardToast } from "./reward-toast"
 import { isFuture } from "../start-time"
@@ -10,7 +10,7 @@ import { BookmarkSlashIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
 function TrackedTaskLine({ task }: { task: Task }) {
-  const { threatLevel, energy, deadline, rewards } = task
+  const { energy, deadline, rewards } = task
   const completeTask = useCompleteTask()
   const updateTask = useUpdateTask()
   const { notify } = useRewardToast()
@@ -19,7 +19,6 @@ function TrackedTaskLine({ task }: { task: Task }) {
     <div className="flex items-center justify-between gap-4 py-1">
       <div className="flex items-center gap-2 min-w-0">
         <span className="truncate text-sm text-[var(--c-text-primary)]">{task.title}</span>
-        {threatLevel && < ThreatChip level={threatLevel} />}
         {energy && < BatteryChip level={energy} />}
         {deadline && < DueChip deadlineIso={deadline} />}
         <RewardBadges rewards={rewards} />

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Task, Quest, QuestLine, StatusType, LevelType } from "../queries/actionables";
+import type { Task, Quest, QuestLine, StatusType, ContainerStatusType, LevelType } from "../queries/actionables";
 import { useUpdateTask, useUpdateQuest, useUpdateQuestLine } from "../mutations/actionables";
 import { Modal } from "./modal";
 
@@ -23,6 +23,7 @@ type Form = {
   questId: string;
   contextTags: string;
   questLineId: string;
+  archived: boolean;
 };
 
 function toDateInput(iso?: string): string {
@@ -46,12 +47,13 @@ function toForm(target: EditTarget): Form {
     status: item.status,
     deadline: toDateInput(item.deadline),
     startTime: toDateTimeLocalInput(item.startTime),
-    energy: item.energy ?? "",
+    energy: target.type === "task" ? (target.item.energy ?? "") : "",
     size: item.size != null ? String(item.size) : "",
-    threatLevel: target.type === "task" ? (target.item.threatLevel ?? "") : "",
+    threatLevel: target.type === "quest" ? (target.item.threatLevel ?? "") : "",
     questId: target.type === "task" ? (target.item.questId ?? "") : "",
     contextTags: target.type === "task" ? (target.item.contextTags ?? []).join(", ") : "",
     questLineId: target.type === "quest" ? (target.item.questLineId ?? "") : "",
+    archived: item.archived,
   };
 }
 
@@ -81,39 +83,43 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
 
   function save() {
     if (!form.title.trim()) return;
-    const shared = {
+    const common = {
       title: form.title.trim(),
       text: form.text,
-      status: form.status,
       deadline: form.deadline || undefined,
       startTime: form.startTime || undefined,
-      energy: form.energy || undefined,
       size: form.size === "" ? undefined : Number(form.size),
+      archived: form.archived,
     };
 
     if (target.type === "task") {
       updateTask.mutate({
         taskId: target.item.id,
-        ...shared,
-        threatLevel: form.threatLevel || undefined,
+        ...common,
+        status: form.status,
+        energy: form.energy || undefined,
         questId: form.questId === "" ? null : form.questId,
         contextTags: form.contextTags.trim() === "" ? [] : form.contextTags.split(",").map((t) => t.trim()).filter(Boolean),
       }, { onSuccess: onClose, onError: onMutationError });
     } else if (target.type === "quest") {
       updateQuest.mutate({
         questId: target.item.id,
-        ...shared,
+        ...common,
+        status: form.status as ContainerStatusType,
+        threatLevel: form.threatLevel || undefined,
         questLineId: form.questLineId === "" ? null : form.questLineId,
       }, { onSuccess: onClose, onError: onMutationError });
     } else {
       updateQuestLine.mutate({
         questLineId: target.item.id,
-        ...shared,
+        ...common,
+        status: form.status as ContainerStatusType,
       }, { onSuccess: onClose, onError: onMutationError });
     }
   }
 
   const title = target.type === "task" ? "Edit task" : target.type === "quest" ? "Edit quest" : "Edit questline";
+  const statusOptions = target.type === "task" ? STATUS_OPTIONS : STATUS_OPTIONS.filter((s) => s !== "tracked");
 
   return (
     <Modal onClose={onClose}>
@@ -129,16 +135,18 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
         <div>
           <label className={labelCls}>Status</label>
           <select className={inputCls} value={form.status} onChange={(e) => set("status", e.target.value as StatusType)}>
-            {STATUS_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+            {statusOptions.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </div>
-        <div>
-          <label className={labelCls}>Energy</label>
-          <select className={inputCls} value={form.energy} onChange={(e) => set("energy", e.target.value as LevelType | "")}>
-            <option value="">none</option>
-            {LEVEL_OPTIONS.map((l) => <option key={l} value={l}>{l}</option>)}
-          </select>
-        </div>
+        {target.type === "task" && (
+          <div>
+            <label className={labelCls}>Energy</label>
+            <select className={inputCls} value={form.energy} onChange={(e) => set("energy", e.target.value as LevelType | "")}>
+              <option value="">none</option>
+              {LEVEL_OPTIONS.map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+          </div>
+        )}
         <div>
           <label className={labelCls}>Deadline</label>
           <input type="date" className={inputCls} value={form.deadline} onChange={(e) => set("deadline", e.target.value)} />
@@ -151,7 +159,7 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
           <label className={labelCls}>Size</label>
           <input className={inputCls} value={form.size} onChange={(e) => set("size", e.target.value)} />
         </div>
-        {target.type === "task" && (
+        {target.type === "quest" && (
           <div>
             <label className={labelCls}>Threat</label>
             <select className={inputCls} value={form.threatLevel} onChange={(e) => set("threatLevel", e.target.value as LevelType | "")}>
@@ -184,6 +192,17 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
           </select>
         </>
       )}
+
+      <label className="flex items-center gap-2 mt-3">
+        <input
+          type="checkbox"
+          checked={form.archived}
+          onChange={(e) => set("archived", e.target.checked)}
+        />
+        <span className="font-mono text-xs uppercase tracking-wide text-[var(--c-text-muted)]">
+          Archived (hidden from lists, no reward impact)
+        </span>
+      </label>
 
       <div className="flex justify-end gap-2 mt-4">
         <button

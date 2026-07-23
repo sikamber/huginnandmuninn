@@ -7,9 +7,13 @@ import { actionablesKey } from "../queries/actionables"
 import { gamificationsKey } from "../queries/gamifications"
 
 interface AiMessage {
-  role: "user" | "assistant" | "tool";
+  role: "user" | "assistant" | "tool" | "error";
   content: string;
   historyContent?: string;
+}
+
+async function readErrorDetail(res: Response): Promise<string> {
+  return res.json().then(d => d.detail).catch(() => null) ?? `Request failed (${res.status})`;
 }
 
 // Mirrors chat_deps.HttpChatMode on the backend — keep in sync.
@@ -43,7 +47,7 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
     const history = fresh
       ? []
       : messages.reduce<{ role: string; content: string }[]>((acc, m, i, arr) => {
-        if (m.role === "tool") return acc;
+        if (m.role === "tool" || m.role === "error") return acc;
         if (m.role === "assistant") {
           // Merge any preceding tool events into the assistant message for context
           const toolsBefore: string[] = [];
@@ -64,11 +68,19 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
     setLoading(true);
 
     try {
-      const { response, tool_events } = await fetch("/chat", {
+      const res = await fetch("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: apiMessage, history, energy_level: energy, mode }),
-      }).then(r => r.json());
+      });
+
+      if (!res.ok) {
+        const detail = await readErrorDetail(res);
+        setMessages(prev => [...prev, { role: "error", content: detail }]);
+        return;
+      }
+
+      const { response, tool_events } = await res.json();
 
       setMessages(prev => [
         ...prev,
@@ -80,6 +92,8 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
         queryClient.invalidateQueries({ queryKey: gamificationsKey });
         onRefresh?.();
       }
+    } catch (err) {
+      setMessages(prev => [...prev, { role: "error", content: err instanceof Error ? err.message : "Request failed" }]);
     } finally {
       setLoading(false);
     }
@@ -95,6 +109,12 @@ export function AiChat({ mode, energy, getContext, onRefresh }: AiChatProps) {
             m.role === "tool" ? (
               <div key={i} style={{ marginBottom: "0.3rem" }}>
                 <span style={{ display: "inline-block", padding: "0.2rem 0.6rem", background: "var(--c-tool-bg)", color: "var(--c-tool-color)", fontSize: "0.78rem", fontFamily: "var(--font-mono)", borderLeft: "3px solid var(--c-tool-border)" }}>
+                  {m.content}
+                </span>
+              </div>
+            ) : m.role === "error" ? (
+              <div key={i} style={{ marginBottom: "0.6rem" }}>
+                <span style={{ display: "inline-block", padding: "0.4rem 0.7rem", background: "color-mix(in srgb, var(--c-danger) 15%, transparent)", color: "var(--c-danger)", border: "1px solid color-mix(in srgb, var(--c-danger) 50%, transparent)", maxWidth: "85%", fontSize: "0.9rem" }}>
                   {m.content}
                 </span>
               </div>

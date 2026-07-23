@@ -57,19 +57,23 @@ def _classify_container(children: list) -> str | None:
 
 def _missing_data(item, label: str) -> bool:
     """Radar check: is this live item missing data that would help decide when/how
-    to engage with it? threat_level only applies to tasks (quests/quest lines don't
-    use it — see the Fields section of the system prompt). Deadline never counts —
-    plenty of items legitimately have none. Text isn't checked either — most
-    actionables are self-explanatory from the title alone, so an empty body is
-    normal rather than a gap."""
-    if item.energy is None:
-        return True
-    return label == "task" and item.threat_level is None
+    to engage with it? energy is task-only and threat_level is quest-only now —
+    quest lines have neither and are never flagged for missing data here. Deadline
+    never counts — plenty of items legitimately have none. Text isn't checked
+    either — most actionables are self-explanatory from the title alone, so an
+    empty body is normal rather than a gap."""
+    if label == "task":
+        return item.energy is None
+    if label == "quest":
+        return item.threat_level is None
+    return False
 
 
 def _format_missing_data_item(item, label: str) -> str:
-    lines = [f"- [{item.id}] ({label}) {item.title}", f"  energy: {item.energy!r}"]
+    lines = [f"- [{item.id}] ({label}) {item.title}"]
     if label == "task":
+        lines.append(f"  energy: {item.energy!r}")
+    elif label == "quest":
         lines.append(f"  threat_level: {item.threat_level!r}")
     return "\n".join(lines)
 
@@ -121,8 +125,8 @@ async def run_nightly_review(agent) -> str:
 
     # 2) Radar: empty/stalled containers and missing data among live (active/tracked)
     # quests, quest lines, and tasks.
-    live_quests = [q for q in QuestAccess.list(status=["active", "tracked"]) if q.id not in flagged_ids]
-    live_quest_lines = [ql for ql in QuestLineAccess.list(status=["active", "tracked"]) if ql.id not in flagged_ids]
+    live_quests = [q for q in QuestAccess.list(status="active") if q.id not in flagged_ids]
+    live_quest_lines = [ql for ql in QuestLineAccess.list(status="active") if ql.id not in flagged_ids]
     live_tasks = [t for t in TaskAccess.list(status=["active", "tracked"]) if t.id not in flagged_ids]
 
     tasks_by_quest_id: dict[str, list[Task]] = {}
@@ -165,6 +169,24 @@ async def run_nightly_review(agent) -> str:
         if item.status == "tracked" and item.start_time is not None and item.start_time > now
     ]
 
+    # 2b) Radar: live children left behind under an archived quest/quest line — archiving
+    # doesn't cascade, so these are likely orphaned by mistake.
+    archived_quests = [q for q in QuestAccess.list(include_archived=True) if q.archived]
+    archived_quest_lines = [
+        ql for ql in QuestLineAccess.list(include_archived=True) if ql.archived
+    ]
+    orphaned_children: list[tuple[object, str]] = [
+        (task, "task")
+        for quest in archived_quests
+        for task in TaskAccess.list_by_quest(quest.id)
+        if task.status not in ("done", "evaluated") and task.id not in flagged_ids
+    ] + [
+        (quest, "quest")
+        for quest_line in archived_quest_lines
+        for quest in QuestAccess.list(quest_line_id=quest_line.id)
+        if quest.status not in ("done", "evaluated") and quest.id not in flagged_ids
+    ]
+
     # 3) Unfinished tasks/quests/quest lines with a time-triggered GM note that is due
     unfinished_targets: dict[str, tuple[object, str]] = {
         **{t.id: (t, "task") for t in TaskAccess.list(status="unfinished")},
@@ -180,6 +202,7 @@ async def run_nightly_review(agent) -> str:
     if (
         items_with_notes or done_but_flagged or due_notes
         or empty_containers or stalled_containers or items_missing_data or tracked_not_started
+        or orphaned_children
     ):
         parts = []
 
@@ -262,8 +285,9 @@ async def run_nightly_review(agent) -> str:
             lines = [_format_missing_data_item(item, label) for item, label in items_missing_data]
             parts.append(
                 "## Possible missing data\n"
-                "These active/tracked items are missing energy/threat_level that would help "
-                "decide when and how to engage with them (a missing deadline does NOT count — "
+                "These active/tracked tasks are missing energy, or active quests are missing "
+                "threat_level — either would help decide when and how to engage with them "
+                "(a missing deadline does NOT count — "
                 "plenty of items legitimately have none, and empty text isn't checked either — "
                 "most actionables are self-explanatory from the title alone). Where you're "
                 "confident about a reasonable value, set it directly with "
@@ -285,6 +309,19 @@ async def run_nightly_review(agent) -> str:
                 "wrong for some reason, flag it for user review with flag_for_review instead — "
                 "once flagged, this check leaves it alone until the user reviews it.\n\n"
                 + "\n".join(lines)
+            )
+
+        if orphaned_children:
+            lines = [_format_item(item, label) for item, label in orphaned_children]
+            parts.append(
+                "## Live children of an archived parent\n"
+                "These tasks/quests still have an open status, but their parent quest/quest "
+                "line has been archived (archiving doesn't cascade to children). Decide what "
+                "to do with each — archive it too if it's no longer relevant (matching its "
+                "parent), reassign it elsewhere (clear its quest_id/quest_line_id), or flag "
+                "it for user review with flag_for_review if you're unsure. Flag the child "
+                "itself, not the archived parent — an archived item is excluded from the "
+                "review queue, so flagging it wouldn't surface anything.\n\n" + "\n".join(lines)
             )
 
         prompt = (

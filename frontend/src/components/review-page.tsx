@@ -169,7 +169,7 @@ export function ReviewPage({ energy }: { energy: Energy | null }) {
         </div>
       )}
 
-      <AiChat key={item?.id ?? "empty"} mode="review" energy={energy} getContext={getContext} onRefresh={load} />
+      <AiChat mode="review" energy={energy} getContext={getContext} onRefresh={load} />
     </div>
   );
 }

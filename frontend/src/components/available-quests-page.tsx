@@ -27,7 +27,6 @@ function TaskRow({ task, onEdit }: { task: Task; onEdit: () => void }) {
   return (
     <ActionableLeafRow
       title={task.title}
-      threatLevel={task.threatLevel}
       energy={task.energy}
       deadline={task.deadline}
       startTime={task.startTime}
@@ -58,7 +57,6 @@ function QuestSection({ group, onEditQuest, onEditTask }: {
       <ActionableGroupHeader
         title={quest.title}
         threatLevel={quest.threatLevel}
-        energy={quest.energy}
         deadline={quest.deadline}
         startTime={quest.startTime}
         rewards={quest.rewards}
@@ -95,8 +93,6 @@ function QuestLineSection({ group, onEditQuestLine, onEditQuest, onEditTask }: {
     <div className="mb-3">
       <ActionableGroupHeader
         title={questLine.title}
-        threatLevel={questLine.threatLevel}
-        energy={questLine.energy}
         deadline={questLine.deadline}
         startTime={questLine.startTime}
         buttons={buttons}

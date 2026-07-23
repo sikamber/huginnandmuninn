@@ -7,6 +7,7 @@ from sqlmodel import SQLModel, Field
 LevelType = Literal["low", "medium", "high"]
 LEVEL_ORDER: dict[str | None, int] = {"low": 0, "medium": 1, "high": 2, None: 1}
 StatusType = Literal["available", "active", "tracked", "done", "evaluated"]
+ContainerStatusType = Literal["available", "active", "done", "evaluated"]
 
 
 class ItemFields(SQLModel):
@@ -19,20 +20,14 @@ class ItemFields(SQLModel):
 
 class ActionableFields(ItemFields):
     status: StatusType = Field(default="active", sa_type=String)
+    archived: bool = Field(
+        default=False,
+        description="Hides the item from default views without changing status or granting rewards",
+    )
     completed_at: datetime | None = None
     deadline: datetime | None = Field(
         default=None,
         description="Userfacing deadline. Other important dates/points of awareness go in the GM review notes",
-    )
-    threat_level: LevelType | None = Field(
-        default=None,
-        sa_type=String,
-        description="How much does this item require attention/how critical would it be to miss",
-    )
-    energy: LevelType | None = Field(
-        default=None,
-        sa_type=String,
-        description="The energy level/focus required by the item",
     )
     size: int | None = Field(default=None, description="Fibonacci size")
     start_time: datetime | None = Field(
@@ -50,7 +45,3 @@ class ActionableFields(ItemFields):
         default_factory=datetime.now,
         description="Timestamp for last time user reviewed item. Initial value is creation date.",
     )
-
-    @property
-    def threat_level_sortable(self) -> int:
-        return LEVEL_ORDER[self.threat_level]

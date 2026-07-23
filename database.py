@@ -13,6 +13,9 @@ _MIGRATIONS = [
     ("resource", "maximum", "FLOAT NOT NULL DEFAULT 100"),
     ("resource", "positive", "BOOLEAN NOT NULL DEFAULT 1"),
     ("aicall", "tool_events", "VARCHAR NOT NULL DEFAULT ''"),
+    ("task", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("quest", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("questline", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 _BACKFILLS = {
@@ -22,12 +25,23 @@ _BACKFILLS = {
 _DROPPED_COLUMNS = [
     ("questline", "deadline_type"),
     ("quest", "deadline_type"),
+    ("task", "threat_level"),
+    ("quest", "energy"),
+    ("questline", "energy"),
+    ("questline", "threat_level"),
 ]
 
 _RENAMED_COLUMNS = [
     ("task", "defer_until", "start_time"),
     ("quest", "defer_until", "start_time"),
     ("questline", "defer_until", "start_time"),
+]
+
+# Quest/quest-line can no longer be "tracked" (tracked is task-only) — clamp any
+# existing rows down to "active" rather than leaving now-invalid data in place.
+_STATUS_CLAMPS = [
+    ("quest", "tracked", "active"),
+    ("questline", "tracked", "active"),
 ]
 
 
@@ -44,6 +58,8 @@ def _run_migrations():
         cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if old_column in cols and new_column not in cols:
             conn.execute(f"ALTER TABLE {table} RENAME COLUMN {old_column} TO {new_column}")
+    for table, from_status, to_status in _STATUS_CLAMPS:
+        conn.execute(f"UPDATE {table} SET status = ? WHERE status = ?", (to_status, from_status))
     for table, column in _DROPPED_COLUMNS:
         cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if column in cols:

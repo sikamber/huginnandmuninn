@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useMemo } from "react"
 
 export type StatusType = "available" | "active" | "tracked" | "done" | "evaluated"
+export type ContainerStatusType = "available" | "active" | "done" | "evaluated"
 export type LevelType = "low" | "medium" | "high"
 
 type RewardFromAPI = {
@@ -12,33 +13,37 @@ type RewardFromAPI = {
   granted_at?: string
 }
 
-type ActionableItemFromAPI = {
+type BaseItemFromAPI = {
   id: string
   title: string
   text: string
   created_at: string
   updated_at: string
-  status: StatusType
   completed_at?: string
   deadline?: string
-  threat_level?: LevelType
-  energy?: LevelType
   size?: number
   start_time?: string
   prerequisite_id?: string
   user_review_flag?: boolean
   user_review_text?: string
   last_user_review: string
+  archived: boolean
   rewards?: RewardFromAPI[]
 }
 
-type QuestLineFromAPI = ActionableItemFromAPI
+type QuestLineFromAPI = BaseItemFromAPI & {
+  status: ContainerStatusType
+}
 
-type QuestFromAPI = ActionableItemFromAPI & {
+type QuestFromAPI = BaseItemFromAPI & {
+  status: ContainerStatusType
+  threat_level?: LevelType
   quest_line_id?: string
 }
 
-type TaskFromAPI = ActionableItemFromAPI & {
+type TaskFromAPI = BaseItemFromAPI & {
+  status: StatusType
+  energy?: LevelType
   quest_id?: string
   context_tags?: string[]
 }
@@ -61,33 +66,37 @@ export type Reward = {
   grantedAt?: string
 }
 
-type ActionableItem = {
+type BaseItem = {
   id: string
   title: string
   text: string
   createdAt: string
   updatedAt: string
-  status: StatusType
   completedAt?: string
   deadline?: string
-  threatLevel?: LevelType
-  energy?: LevelType
   size?: number
   startTime?: string
   prerequisiteId?: string
   userReviewFlag?: boolean
   userReviewText?: string
   lastUserReview: string
+  archived: boolean
   rewards?: Reward[]
 }
 
-export type QuestLine = ActionableItem
+export type QuestLine = BaseItem & {
+  status: ContainerStatusType
+}
 
-export type Quest = ActionableItem & {
+export type Quest = BaseItem & {
+  status: ContainerStatusType
+  threatLevel?: LevelType
   questLineId?: string
 }
 
-export type Task = ActionableItem & {
+export type Task = BaseItem & {
+  status: StatusType
+  energy?: LevelType
   questId?: string
   contextTags?: string[]
 }
@@ -110,42 +119,47 @@ function toReward(item: RewardFromAPI): Reward {
   }
 }
 
-function toActionableItem(item: ActionableItemFromAPI): ActionableItem {
+function toBaseItem(item: BaseItemFromAPI): BaseItem {
   return {
     id: item.id,
     title: item.title,
     text: item.text,
     createdAt: item.created_at,
     updatedAt: item.updated_at,
-    status: item.status,
     completedAt: item.completed_at,
     deadline: item.deadline,
-    threatLevel: item.threat_level,
-    energy: item.energy,
     size: item.size,
     startTime: item.start_time,
     prerequisiteId: item.prerequisite_id,
     userReviewFlag: item.user_review_flag,
     userReviewText: item.user_review_text,
     lastUserReview: item.last_user_review,
+    archived: item.archived,
     rewards: item.rewards?.map(toReward),
   }
 }
 
 function toQuestLine(questLine: QuestLineFromAPI): QuestLine {
-  return toActionableItem(questLine)
+  return {
+    ...toBaseItem(questLine),
+    status: questLine.status,
+  }
 }
 
 function toQuest(quest: QuestFromAPI): Quest {
   return {
-    ...toActionableItem(quest),
+    ...toBaseItem(quest),
+    status: quest.status,
+    threatLevel: quest.threat_level,
     questLineId: quest.quest_line_id,
   }
 }
 
 function toTask(task: TaskFromAPI): Task {
   return {
-    ...toActionableItem(task),
+    ...toBaseItem(task),
+    status: task.status,
+    energy: task.energy,
     questId: task.quest_id,
     contextTags: task.context_tags,
   }

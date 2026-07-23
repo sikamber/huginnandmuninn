@@ -1,8 +1,9 @@
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { XMarkIcon } from "@heroicons/react/24/outline"
 import { BaseButton, SidebarButton, SmallButton } from "./button"
 import type { Variant } from "./button"
 import { MODES } from "../App"
+import { invalidateAll } from "../mutations/actionables"
 
 
 const ENERGY_LEVELS = ["low", "medium", "high"] as const
@@ -12,12 +13,14 @@ export type Mode = typeof MODES[number]["id"]
 export type Energy = typeof ENERGY_LEVELS[number]
 
 function AiReviewButton() {
+  const queryClient = useQueryClient()
   const mutation = useMutation({
     mutationFn: async () => {
       const res = await fetch("/jobs/ai-review", { method: "POST" })
       if (!res.ok) throw new Error("Request failed")
       return res
     },
+    onSuccess: () => invalidateAll(queryClient),
     onSettled: () => {
       setTimeout(() => mutation.reset(), 3000)
     }

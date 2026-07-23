@@ -3,6 +3,7 @@ from __future__ import annotations
 from sqlmodel import col
 
 from models import Task, Quest, QuestLine, GMNote, ActionableFields
+from models.base_models import LEVEL_ORDER
 from dataaccess import (
     TaskAccess,
     QuestAccess,
@@ -28,7 +29,10 @@ def _gm_notes_for(item_id: str) -> list[dict]:
 
 def get_all_review_items() -> list[Task | Quest | QuestLine]:
     def _sort_key(item: ActionableFields):
-        return (-item.threat_level_sortable, item.last_user_review)
+        # threat_level is quest-only now — Task/QuestLine fall back to the neutral
+        # "medium" weight and effectively sort by last_user_review among themselves.
+        threat = getattr(item, "threat_level", None)
+        return (-LEVEL_ORDER.get(threat, LEVEL_ORDER[None]), item.last_user_review)
 
     items = (
         TaskAccess.list_for_user_review()

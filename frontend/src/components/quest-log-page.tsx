@@ -33,7 +33,6 @@ function TaskRow({ task, onEdit }: { task: Task; onEdit: () => void }) {
   return (
     <ActionableLeafRow
       title={task.title}
-      threatLevel={task.threatLevel}
       energy={task.energy}
       deadline={task.deadline}
       startTime={task.startTime}
@@ -55,9 +54,6 @@ function QuestSection({ group, onEditQuest, onEditTask }: {
 
   const buttons: RowButton[] = primary
     ? [
-      quest.status === "active"
-        ? { label: "Track", icon: BookmarkIcon, onClick: () => updateQuest.mutate({ questId: quest.id, status: "tracked" }), pending: updateQuest.isPending }
-        : { label: "Untrack", icon: BookmarkSlashIcon, onClick: () => updateQuest.mutate({ questId: quest.id, status: "active" }), pending: updateQuest.isPending },
       { label: "Finish", icon: CheckIcon, variant: "success", onClick: () => updateQuest.mutate({ questId: quest.id, status: "done" }, { onSuccess: () => notify(quest.title, quest.rewards) }), pending: updateQuest.isPending },
       { label: "Edit", icon: PencilSquareIcon, variant: "muted", onClick: () => onEditQuest(quest) },
     ]
@@ -68,7 +64,6 @@ function QuestSection({ group, onEditQuest, onEditTask }: {
       <ActionableGroupHeader
         title={quest.title}
         threatLevel={quest.threatLevel}
-        energy={quest.energy}
         deadline={quest.deadline}
         startTime={quest.startTime}
         rewards={quest.rewards}
@@ -97,8 +92,6 @@ function QuestLineSection({ group, onEditQuestLine, onEditQuest, onEditTask }: {
     <div className="mb-3">
       <ActionableGroupHeader
         title={questLine.title}
-        threatLevel={questLine.threatLevel}
-        energy={questLine.energy}
         deadline={questLine.deadline}
         startTime={questLine.startTime}
         buttons={[{ label: "Edit", icon: PencilSquareIcon, variant: "muted", onClick: () => onEditQuestLine(questLine) }]}
@@ -126,7 +119,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
   const questGroups = new Map<string, QuestGroup>();
   for (const quest of allQuests) {
     const tasks = getTasksForQuest(quest.id).filter(isTaskShown);
-    const primary = quest.status === "active" || quest.status === "tracked";
+    const primary = quest.status === "active";
     if (primary || (quest.status === "available" && tasks.length > 0)) {
       questGroups.set(quest.id, { quest, tasks, primary });
     }
@@ -137,7 +130,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
     const quests = getQuestsForQuestLine(questLine.id)
       .map((q) => questGroups.get(q.id))
       .filter((g): g is QuestGroup => !!g);
-    const primary = questLine.status === "active" || questLine.status === "tracked";
+    const primary = questLine.status === "active";
     if (primary || (questLine.status === "available" && quests.length > 0)) {
       questLineGroups.set(questLine.id, { questLine, quests, primary });
     }

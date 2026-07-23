@@ -6,7 +6,7 @@ import os
 from zoneinfo import ZoneInfo
 from typing import Literal
 
-from models.base_models import LevelType, StatusType
+from models.base_models import LevelType, StatusType, ContainerStatusType
 from models.gm_note import GMNoteTrigger, GMNoteType
 from models.inbox import InboxStatusType
 from models.subject import SubjectStateType
@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import AgentRunError
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
@@ -45,9 +46,7 @@ from database import create_tables
 from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, RegenMode, level_progress
 from tool_events import extract_tool_events
 from models import (
-    Quest,
     QuestFields,
-    QuestLine,
     QuestLineFields,
     Task,
     TaskFields,
@@ -111,7 +110,8 @@ CORE_PROMPT = """You are a personal assistant that helps the user manage their w
 ## Status vocabulary (Task, Quest, and Quest Line)
 - **available**: exists but not currently being pursued
 - **active**: actively being worked on
-- **tracked**: top priority — surface proactively in every conversation
+- **tracked** (tasks only — quests and quest lines can't be tracked): top priority — surface
+  proactively in every conversation
 - **done**: completed by the user, pending nightly evaluation
 - **evaluated**: confirmed complete by the nightly review job
 
@@ -124,12 +124,18 @@ these definitions, so treat this section as the canonical reference for what eac
   unless a specific time is genuinely needed. This actually governs visibility in the frontend —
   hidden from tracked, greyed-out with a "starts..." tag in the quest log and available-quests
   views, and excluded (or deprioritized) in the tagged/context view, until start_time arrives
-- `energy`: low / medium / high — context needed to engage with this item
-- `threat_level` (tasks and inbox items): high / medium (default) / low — urgency/importance. Inbox items starting with "!" are automatically high priority, "!!" critical.
+- `energy` (tasks only): low / medium / high — context needed to engage with this item
+- `threat_level` (quests only): high / medium (default) / low — urgency/importance. Quest lines
+  and tasks don't have this field. Inbox items have no such field either — the "!"/"!!" prefix
+  convention there (see inbox tools) is a separate, unrelated way of marking urgency.
 - `size`: Fibonacci size (1, 2, 3, 5, 8, 13, 21)
 - `user_review_flag` / `user_review_text`: when flagged, the item surfaces in the user review queue with this note
 - `last_user_review`: timestamp of last time the user reviewed this item
 - `context_tags` (tasks only): list of context strings for the dashboard (e.g. ["Needs to happen today", "Self-care options"]). Keep names consistent so tasks group into the same card. Pass [] to clear.
+- `archived`: hides the item from default `list_tasks`/`list_quests`/`list_quest_lines` results and from
+  the frontend, without changing status or granting/blocking rewards — use it to get an item out of the
+  way once it's no longer wanted. Pass `include_archived=True` to those tools to see archived items too.
+  Archiving a quest/quest line does NOT archive its children — see the radar rule below.
 
 ## GM notes — working memory and follow-ups
 GM notes are your working memory: observations, hunches, and follow-up instructions attached to a
@@ -155,9 +161,9 @@ The user earns rewards for completing tasks and quests. Two kinds:
 Deciding rewards — set them when creating a task/quest (rewards parameter) or with
 set_rewards; they are granted automatically when the item is marked done:
 - Scale skill XP with size (Fibonacci): size 1 ≈ 5–10 XP, size 3 ≈ 15–30, size 5 ≈ 30–50,
-  size 8 ≈ 50–80, size 13+ ≈ 100+. Lean toward the top of the range for high threat_level or
-  high energy, the bottom for low. Quests award a completion bonus on top of their tasks —
-  roughly the size of one of their larger tasks.
+  size 8 ≈ 50–80, size 13+ ≈ 100+. Lean toward the top of the range for a task's high energy or
+  a quest's high threat_level, the bottom for low. Quests award a completion bonus on top of
+  their tasks — roughly the size of one of their larger tasks.
 - Only award skills the item genuinely exercises — usually one, at most two. Never sprinkle
   token XP across many skills.
 - Resources drive the everyday loop: use them to make upkeep, chores, and recurring
@@ -178,12 +184,15 @@ set_rewards; they are granted automatically when the item is marked done:
 The nightly job checks these automatically (empty/stalled containers, missing data, tracked but
 not started) — this is guidance for if you're asked about it during a conversation, not something
 to re-derive yourself.
-- Flag any active or tracked quest line with zero quests, or any active or tracked quest with
-  zero tasks — it may be stalled.
-- Flag any active or tracked quest line whose quests are all done/evaluated, or any active or
-  tracked quest whose tasks are all done/evaluated — the parent likely needs to be marked done.
-- Flag any tracked task/quest/quest line whose start_time is still in the future — it can't
-  actually be worked on yet, so it's likely tracked by mistake and should probably be untracked."""
+- Flag any active quest line with zero quests, or any active quest with zero tasks — it may be
+  stalled.
+- Flag any active quest line whose quests are all done/evaluated, or any active quest whose
+  tasks are all done/evaluated — the parent likely needs to be marked done.
+- Flag any tracked task whose start_time is still in the future — it can't actually be worked on
+  yet, so it's likely tracked by mistake and should probably be untracked. (Quests and quest
+  lines can't be tracked, so this doesn't apply to them.)
+- Flag any unfinished task/quest that still belongs to an archived quest/quest line — archiving
+  doesn't cascade to children, so these were likely left behind by mistake."""
 
 
 def _general_behaviour(mode: ChatMode) -> str:
@@ -196,7 +205,7 @@ def _general_behaviour(mode: ChatMode) -> str:
         "- Summarise meaningfully — don't just read lists back.",
         "- Do not use emojis or emoticons.",
         "- For initial overviews, use data already in context — do not call list_tasks unless the user explicitly asks.",
-        "- When creating a quest or quest line, choose a deliberate status (available/active/tracked/done) based on what the user said, and confirm before creating.",
+        "- When creating a quest or quest line, choose a deliberate status (available/active/done) based on what the user said, and confirm before creating.",
     ]
     if interactive:
         lines.append(
@@ -226,29 +235,7 @@ def static_prompt(ctx: RunContext[ChatDeps]) -> str:
 @agent.system_prompt
 def dynamic_prompt() -> str:
     now = datetime.now(ZoneInfo("Europe/Copenhagen"))
-    parts = [
-        f"The current date and time is {now.strftime('%A, %-d %B %Y %H:%M')} (Copenhagen time)."
-    ]
-
-    tracked_qls = QuestLineAccess.list(col(QuestLine.status) == "tracked")
-    if tracked_qls:
-        parts.append("\n## Tracked Quest Lines")
-        for ql in tracked_qls:
-            line = f"\n### {ql.title}"
-            if ql.text:
-                line += f"\n{ql.text}"
-            parts.append(line)
-
-    tracked_quests = QuestAccess.list(col(Quest.status) == "tracked")
-    if tracked_quests:
-        parts.append("\n## Tracked Quests")
-        for q in tracked_quests:
-            line = f"\n### {q.title}"
-            if q.text:
-                line += f"\n{q.text}"
-            parts.append(line)
-
-    return "\n".join(parts)
+    return f"The current date and time is {now.strftime('%A, %-d %B %Y %H:%M')} (Copenhagen time)."
 
 
 # --- Helpers ---
@@ -304,7 +291,6 @@ async def create_task(
     deadline: datetime | None = None,
     start_time: datetime | None = None,
     energy: LevelType | None = None,
-    threat_level: LevelType = "medium",
     size: int | None = None,
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
@@ -321,7 +307,6 @@ async def create_task(
                 deadline=deadline,
                 start_time=start_time,
                 energy=energy,
-                threat_level=threat_level,
                 size=size,
             )
         )
@@ -339,9 +324,15 @@ async def list_tasks(
     status: StatusType | Literal["finished", "unfinished"] | None = None,
     notstatus: StatusType | None = "evaluated",
     quest_id: str | None = None,
+    include_archived: bool = False,
 ) -> list[dict]:
-    """List tasks. By default only active tasks (not evaluated)."""
-    tasks = TaskAccess.list(status=status, notstatus=notstatus, quest_id=quest_id)
+    """List tasks. By default only active tasks (not evaluated), archived tasks excluded."""
+    tasks = TaskAccess.list(
+        status=status,
+        notstatus=notstatus,
+        quest_id=quest_id,
+        include_archived=include_archived,
+    )
     return compact_list(tasks)
 
 
@@ -363,8 +354,8 @@ async def update_task(
     energy: LevelType | None = None,
     size: int | None = None,
     quest_id: str | None = None,
-    threat_level: LevelType | None = None,
     context_tags: list[str] | None = None,
+    archived: bool | None = None,
 ) -> dict | None:
     """Update any fields on a task."""
     response_cache.invalidate()
@@ -380,8 +371,8 @@ async def update_task(
             energy=energy,
             size=size,
             quest_id=quest_id,
-            threat_level=threat_level,
             context_tags=context_tags,
+            archived=archived,
         ),
     )
     return compact(result) if result else None
@@ -393,12 +384,13 @@ async def update_task(
 @agent.tool_plain
 async def create_quest(
     title: str,
-    status: StatusType,
+    status: ContainerStatusType,
     text: str | None = None,
     quest_line_id: str | None = None,
     size: int | None = None,
     deadline: datetime | None = None,
     start_time: datetime | None = None,
+    threat_level: LevelType = "medium",
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a multi-step outcome. rewards (if any) are a completion bonus granted on top of
@@ -414,6 +406,7 @@ async def create_quest(
                 size=size,
                 deadline=deadline,
                 start_time=start_time,
+                threat_level=threat_level,
             )
         )
     )
@@ -429,9 +422,14 @@ async def create_quest(
 async def list_quests(
     status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
     quest_line_id: str | None = None,
+    include_archived: bool = False,
 ) -> list[dict]:
-    """List quests. By default excludes completed ones."""
-    return compact_list(QuestAccess.list(status=status, quest_line_id=quest_line_id))
+    """List quests. By default excludes completed and archived ones."""
+    return compact_list(
+        QuestAccess.list(
+            status=status, quest_line_id=quest_line_id, include_archived=include_archived
+        )
+    )
 
 
 @agent.tool_plain
@@ -445,13 +443,14 @@ async def get_quest(quest_id: str) -> dict | None:
 async def update_quest(
     quest_id: str,
     title: str | None = None,
-    status: StatusType | None = None,
+    status: ContainerStatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
     start_time: datetime | None = None,
-    energy: LevelType | None = None,
     size: int | None = None,
     quest_line_id: str | None = None,
+    threat_level: LevelType | None = None,
+    archived: bool | None = None,
 ) -> dict | None:
     """Update any fields on a quest."""
     response_cache.invalidate()
@@ -464,9 +463,10 @@ async def update_quest(
             text=text,
             deadline=deadline,
             start_time=start_time,
-            energy=energy,
             size=size,
             quest_line_id=quest_line_id,
+            threat_level=threat_level,
+            archived=archived,
         ),
     )
     return compact(result) if result else None
@@ -478,7 +478,7 @@ async def update_quest(
 @agent.tool_plain
 async def create_quest_line(
     title: str,
-    status: StatusType,
+    status: ContainerStatusType,
     text: str | None = None,
     deadline: datetime | None = None,
     start_time: datetime | None = None,
@@ -501,9 +501,12 @@ async def create_quest_line(
 @agent.tool_plain
 async def list_quest_lines(
     status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
+    include_archived: bool = False,
 ) -> list[dict]:
-    """List quest lines. By default excludes completed ones."""
-    return compact_list(QuestLineAccess.list(status=status))
+    """List quest lines. By default excludes completed and archived ones."""
+    return compact_list(
+        QuestLineAccess.list(status=status, include_archived=include_archived)
+    )
 
 
 @agent.tool_plain
@@ -517,12 +520,12 @@ async def get_quest_line(quest_line_id: str) -> dict | None:
 async def update_quest_line(
     quest_line_id: str,
     title: str | None = None,
-    status: StatusType | None = None,
+    status: ContainerStatusType | None = None,
     text: str | None = None,
     deadline: datetime | None = None,
     start_time: datetime | None = None,
-    energy: LevelType | None = None,
     size: int | None = None,
+    archived: bool | None = None,
 ) -> dict | None:
     """Update any fields on a quest line."""
     response_cache.invalidate()
@@ -535,8 +538,8 @@ async def update_quest_line(
             text=text,
             deadline=deadline,
             start_time=start_time,
-            energy=energy,
             size=size,
+            archived=archived,
         ),
     )
     return compact(result) if result else None
@@ -1244,7 +1247,6 @@ class TaskRequest(BaseModel):
     deadline: datetime | None = None
     start_time: datetime | None = None
     energy: LevelType | None = None
-    threat_level: LevelType = "medium"
     size: int | None = None
     rewards: list[RewardSpec] | None = None
 
@@ -1258,8 +1260,8 @@ class TaskPatchRequest(BaseModel):
     energy: LevelType | None = None
     size: int | None = None
     quest_id: str | None = None
-    threat_level: LevelType | None = None
     context_tags: list[str] | None = None
+    archived: bool | None = None
 
 
 @app.get("/tasks")
@@ -1267,10 +1269,16 @@ async def tasks_data(
     status: StatusType | Literal["finished", "unfinished"] | None = None,
     notstatus: StatusType | None = "evaluated",
     quest_id: str | None = None,
+    include_archived: bool = False,
 ) -> dict:
     return {
         "tasks": compact_list(
-            TaskAccess.list(status=status, notstatus=notstatus, quest_id=quest_id)
+            TaskAccess.list(
+                status=status,
+                notstatus=notstatus,
+                quest_id=quest_id,
+                include_archived=include_archived,
+            )
         )
     }
 
@@ -1296,7 +1304,6 @@ async def create_task_endpoint(request: TaskRequest) -> dict:
                 deadline=request.deadline,
                 start_time=request.start_time,
                 energy=request.energy,
-                threat_level=request.threat_level,
                 size=request.size,
             )
         )
@@ -1324,8 +1331,8 @@ async def update_task_endpoint(task_id: str, request: TaskPatchRequest) -> dict:
             energy=request.energy,
             size=request.size,
             quest_id=request.quest_id,
-            threat_level=request.threat_level,
             context_tags=request.context_tags,
+            archived=request.archived,
         ),
     )
     if not result:
@@ -1338,34 +1345,39 @@ async def update_task_endpoint(task_id: str, request: TaskPatchRequest) -> dict:
 
 class QuestRequest(BaseModel):
     title: str
-    status: StatusType
+    status: ContainerStatusType
     text: str = ""
     quest_line_id: str | None = None
     size: int | None = None
     deadline: datetime | None = None
     start_time: datetime | None = None
+    threat_level: LevelType = "medium"
     rewards: list[RewardSpec] | None = None
 
 
 class QuestPatchRequest(BaseModel):
     title: str | None = None
-    status: StatusType | None = None
+    status: ContainerStatusType | None = None
     text: str | None = None
     deadline: datetime | None = None
     start_time: datetime | None = None
-    energy: LevelType | None = None
     size: int | None = None
     quest_line_id: str | None = None
+    threat_level: LevelType | None = None
+    archived: bool | None = None
 
 
 @app.get("/quests")
 async def quests_data(
     status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
     quest_line_id: str | None = None,
+    include_archived: bool = False,
 ) -> dict:
     return {
         "quests": compact_list(
-            QuestAccess.list(status=status, quest_line_id=quest_line_id)
+            QuestAccess.list(
+                status=status, quest_line_id=quest_line_id, include_archived=include_archived
+            )
         )
     }
 
@@ -1391,6 +1403,7 @@ async def create_quest_endpoint(request: QuestRequest) -> dict:
                 size=request.size,
                 deadline=request.deadline,
                 start_time=request.start_time,
+                threat_level=request.threat_level,
             )
         )
     )
@@ -1414,9 +1427,10 @@ async def update_quest_endpoint(quest_id: str, request: QuestPatchRequest) -> di
             text=request.text,
             deadline=request.deadline,
             start_time=request.start_time,
-            energy=request.energy,
             size=request.size,
             quest_line_id=request.quest_line_id,
+            threat_level=request.threat_level,
+            archived=request.archived,
         ),
     )
     if not result:
@@ -1429,7 +1443,7 @@ async def update_quest_endpoint(quest_id: str, request: QuestPatchRequest) -> di
 
 class QuestLineRequest(BaseModel):
     title: str
-    status: StatusType
+    status: ContainerStatusType
     text: str = ""
     deadline: datetime | None = None
     start_time: datetime | None = None
@@ -1437,19 +1451,24 @@ class QuestLineRequest(BaseModel):
 
 class QuestLinePatchRequest(BaseModel):
     title: str | None = None
-    status: StatusType | None = None
+    status: ContainerStatusType | None = None
     text: str | None = None
     deadline: datetime | None = None
     start_time: datetime | None = None
-    energy: LevelType | None = None
     size: int | None = None
+    archived: bool | None = None
 
 
 @app.get("/quest-lines")
 async def quest_lines_data(
     status: StatusType | Literal["finished", "unfinished"] | None = "unfinished",
+    include_archived: bool = False,
 ) -> dict:
-    return {"quest_lines": compact_list(QuestLineAccess.list(status=status))}
+    return {
+        "quest_lines": compact_list(
+            QuestLineAccess.list(status=status, include_archived=include_archived)
+        )
+    }
 
 
 @app.get("/quest-lines/{quest_line_id}")
@@ -1490,8 +1509,8 @@ async def update_quest_line_endpoint(
             text=request.text,
             deadline=request.deadline,
             start_time=request.start_time,
-            energy=request.energy,
             size=request.size,
+            archived=request.archived,
         ),
     )
     if not result:
@@ -1647,12 +1666,16 @@ async def chat(request: ChatRequest) -> ChatResponse:
     message = request.message
     if request.energy_level:
         message = f"[My current energy level: {request.energy_level}]\n{message}"
-    result = await agent.run(
-        message,
-        message_history=history,
-        model_settings=CACHE_SETTINGS,
-        deps=ChatDeps(mode=request.mode),
-    )
+    try:
+        result = await agent.run(
+            message,
+            message_history=history,
+            model_settings=CACHE_SETTINGS,
+            deps=ChatDeps(mode=request.mode),
+        )
+    except AgentRunError as e:
+        logger.exception("Chat request failed")
+        raise HTTPException(status_code=502, detail=f"AI request failed: {e}")
     log_run("chat", result)
     AICallAccess.log("chat", result)
     return ChatResponse(response=result.output, tool_events=extract_tool_events(result))

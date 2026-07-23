@@ -55,7 +55,7 @@ class TaskAccess(ActionableAccess[Task, TaskFields]):
             f"{task.id} - {task.title}",
             f"text: {task.text or 'none'}",
             f"status: {task.status}",
-            f"threat: {task.threat_level}",
+            f"energy: {task.energy}",
             f"quest_id/title: {f'{quest.id} - {quest.title}' if quest else 'no quest'}",
         ]
         if scope == "minimal":

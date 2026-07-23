@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { actionablesKey, type StatusType, type LevelType } from "../queries/actionables"
+import { actionablesKey, type StatusType, type ContainerStatusType, type LevelType } from "../queries/actionables"
 import { gamificationsKey } from "../queries/gamifications"
 
 async function request(url: string, method: "POST" | "PATCH", body: unknown) {
@@ -17,7 +17,7 @@ async function request(url: string, method: "POST" | "PATCH", body: unknown) {
 
 // Completing a task/quest/quest-line can grant rewards server-side, so any
 // mutation that can move status to "done" invalidates gamification data too.
-function invalidateAll(queryClient: QueryClient) {
+export function invalidateAll(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: actionablesKey })
   queryClient.invalidateQueries({ queryKey: gamificationsKey })
 }
@@ -45,7 +45,6 @@ export function useCreateTask() {
       deadline?: string
       startTime?: string
       energy?: LevelType
-      threatLevel?: LevelType
       size?: number
       rewards?: RewardInput[]
     }) =>
@@ -57,7 +56,6 @@ export function useCreateTask() {
         deadline: input.deadline,
         start_time: input.startTime,
         energy: input.energy,
-        threat_level: input.threatLevel,
         size: input.size,
         rewards: input.rewards?.map(toRewardSpec),
       }),
@@ -78,8 +76,8 @@ export function useUpdateTask() {
       energy?: LevelType
       size?: number
       questId?: string | null
-      threatLevel?: LevelType
       contextTags?: string[]
+      archived?: boolean
     }) =>
       request(`/tasks/${taskId}`, "PATCH", {
         title: input.title,
@@ -90,8 +88,8 @@ export function useUpdateTask() {
         energy: input.energy,
         size: input.size,
         quest_id: input.questId,
-        threat_level: input.threatLevel,
         context_tags: input.contextTags,
+        archived: input.archived,
       }),
     onSuccess: () => invalidateAll(queryClient),
   })
@@ -116,12 +114,13 @@ export function useCreateQuest() {
   return useMutation({
     mutationFn: (input: {
       title: string
-      status: StatusType
+      status: ContainerStatusType
       text?: string
       questLineId?: string | null
       size?: number
       deadline?: string
       startTime?: string
+      threatLevel?: LevelType
       rewards?: RewardInput[]
     }) =>
       request("/quests", "POST", {
@@ -132,6 +131,7 @@ export function useCreateQuest() {
         size: input.size,
         deadline: input.deadline,
         start_time: input.startTime,
+        threat_level: input.threatLevel,
         rewards: input.rewards?.map(toRewardSpec),
       }),
     onSuccess: () => invalidateAll(queryClient),
@@ -144,13 +144,14 @@ export function useUpdateQuest() {
     mutationFn: ({ questId, ...input }: {
       questId: string
       title?: string
-      status?: StatusType
+      status?: ContainerStatusType
       text?: string
       deadline?: string
       startTime?: string
-      energy?: LevelType
       size?: number
       questLineId?: string | null
+      threatLevel?: LevelType
+      archived?: boolean
     }) =>
       request(`/quests/${questId}`, "PATCH", {
         title: input.title,
@@ -158,9 +159,10 @@ export function useUpdateQuest() {
         text: input.text,
         deadline: input.deadline,
         start_time: input.startTime,
-        energy: input.energy,
         size: input.size,
         quest_line_id: input.questLineId,
+        threat_level: input.threatLevel,
+        archived: input.archived,
       }),
     onSuccess: () => invalidateAll(queryClient),
   })
@@ -173,7 +175,7 @@ export function useCreateQuestLine() {
   return useMutation({
     mutationFn: (input: {
       title: string
-      status: StatusType
+      status: ContainerStatusType
       text?: string
       deadline?: string
       startTime?: string
@@ -195,12 +197,12 @@ export function useUpdateQuestLine() {
     mutationFn: ({ questLineId, ...input }: {
       questLineId: string
       title?: string
-      status?: StatusType
+      status?: ContainerStatusType
       text?: string
       deadline?: string
       startTime?: string
-      energy?: LevelType
       size?: number
+      archived?: boolean
     }) =>
       request(`/quest-lines/${questLineId}`, "PATCH", {
         title: input.title,
@@ -208,8 +210,8 @@ export function useUpdateQuestLine() {
         text: input.text,
         deadline: input.deadline,
         start_time: input.startTime,
-        energy: input.energy,
         size: input.size,
+        archived: input.archived,
       }),
     onSuccess: () => invalidateAll(queryClient),
   })

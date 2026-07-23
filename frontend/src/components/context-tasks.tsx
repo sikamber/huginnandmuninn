@@ -3,7 +3,7 @@ import { useActiveActionables } from "../queries/actionables.ts"
 import type { Task } from "../queries/actionables"
 import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 
-import { ThreatChip, BatteryChip, DueChip, StartChip } from "./chips.tsx"
+import { BatteryChip, DueChip, StartChip } from "./chips.tsx"
 import { RewardBadges } from "./reward-badges.tsx"
 import { useRewardToast } from "./reward-toast"
 import { isLaterToday, isTomorrowOrLater } from "../start-time"
@@ -11,7 +11,7 @@ import { BookmarkIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
 function ContextTaskLine({ task }: { task: Task }) {
-  const { threatLevel, energy, deadline, startTime, rewards } = task
+  const { energy, deadline, startTime, rewards } = task
   const completeTask = useCompleteTask()
   const updateTask = useUpdateTask()
   const { notify } = useRewardToast()
@@ -21,7 +21,6 @@ function ContextTaskLine({ task }: { task: Task }) {
     <div className="flex items-center justify-between gap-4 py-1" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
         <span className="truncate text-sm text-[var(--c-text-primary)]">{task.title}</span>
-        {threatLevel && < ThreatChip level={threatLevel} />}
         {energy && < BatteryChip level={energy} />}
         {deadline && < DueChip deadlineIso={deadline} />}
         {startTime && <StartChip startTimeIso={startTime} />}

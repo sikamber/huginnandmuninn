@@ -138,7 +138,10 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
         status: StatusFilterType = None,
         notstatus: StatusType | None = None,
         recent_completed_days: int | None = None,
+        include_archived: bool = False,
     ) -> list[M]:
+        if not include_archived:
+            filters = (*filters, col(cls.db_model.archived).is_(False))
         if status == "finished":
             status = ["done", "evaluated"]
         if status == "unfinished":

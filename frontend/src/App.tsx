@@ -12,9 +12,11 @@ import { QuestLogPage } from "./components/quest-log-page";
 import { AvailableQuestsPage } from "./components/available-quests-page";
 import { InboxPage } from "./components/inbox-page";
 import { ReviewPage } from "./components/review-page";
+import { FocusPage } from "./components/focus-page";
 import { RewardToastProvider } from "./components/reward-toast";
 
 export const MODES = [
+  { id: "focus", label: "Focus", component: FocusPage },
   { id: "inbox", label: "Inbox", component: InboxPage },
   { id: "review", label: "Review", component: ReviewPage },
   { id: "quest-log", label: "Quest Log", component: QuestLogPage },
@@ -29,7 +31,7 @@ interface PageProps {
 const queryClient = new QueryClient()
 
 export default function App() {
-  const [mode, setMode] = useState<Mode>("inbox");
+  const [mode, setMode] = useState<Mode>("focus");
   const [energy, setEnergy] = useState<Energy>("high");
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -77,11 +79,13 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-col gap-4 p-4 lg:w-80 lg:shrink-0">
-            <TrackedTasks />
-            <ContextTasks />
-            <ResourceOverview />
-          </div>
+          {mode !== "focus" && (
+            <div className="flex flex-col gap-4 p-4 lg:w-80 lg:shrink-0">
+              <TrackedTasks />
+              <ContextTasks />
+              <ResourceOverview />
+            </div>
+          )}
         </div>
         {import.meta.env.DEV && <ReactQueryDevtools />}
       </RewardToastProvider>

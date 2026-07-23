@@ -37,7 +37,7 @@ EXPORT_MODELS = [
 # Bump whenever a model change would make older exports incompatible
 # (e.g. a renamed or retyped field that import would silently mishandle),
 # and add a migration step below to translate the old shape forward.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Oldest export version _migrate() can still translate up to SCHEMA_VERSION.
 MIN_SUPPORTED_SCHEMA_VERSION = 1
@@ -65,10 +65,29 @@ def _migrate_v2_to_v3(data: dict) -> None:
         record.pop("deadline_type", None)
 
 
+def _migrate_v3_to_v4(data: dict) -> None:
+    """v4: threat_level moved off Task and QuestLine (now Quest-only) - dropped
+    outright from old Task/QuestLine rows, lossy, same precedent as the v2->v3
+    deadline_type drop. energy moved off Quest/QuestLine (now Task-only) - also
+    dropped outright from old rows. Quest/QuestLine can no longer be "tracked" -
+    clamp any such status to "active", mirroring the live-DB clamp in database.py
+    so an imported old export lands in the same state an upgraded live DB would."""
+    for record in data.get("Task", []):
+        record.pop("threat_level", None)
+    for record in data.get("QuestLine", []):
+        record.pop("threat_level", None)
+    for model_name in ("Quest", "QuestLine"):
+        for record in data.get(model_name, []):
+            record.pop("energy", None)
+            if record.get("status") == "tracked":
+                record["status"] = "active"
+
+
 # Keyed by the version being migrated *from* (e.g. 2 -> the shape at 3).
 _MIGRATIONS: dict[int, Callable[[dict], None]] = {
     1: _migrate_v1_to_v2,
     2: _migrate_v2_to_v3,
+    3: _migrate_v3_to_v4,
 }
 
 
