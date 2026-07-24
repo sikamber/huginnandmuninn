@@ -17,7 +17,7 @@ async function readErrorDetail(res: Response): Promise<string> {
 }
 
 // Mirrors chat_deps.HttpChatMode on the backend — keep in sync.
-export type AiChatMode = "inbox" | "review" | "quest-log" | "available-quests" | "progress";
+export type AiChatMode = "inbox" | "review" | "quest-log" | "available-quests" | "progress" | "schedule";
 
 interface AiChatProps {
   mode: AiChatMode;

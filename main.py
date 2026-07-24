@@ -124,6 +124,11 @@ these definitions, so treat this section as the canonical reference for what eac
   unless a specific time is genuinely needed. This actually governs visibility in the frontend —
   hidden from tracked, greyed-out with a "starts..." tag in the quest log and available-quests
   views, and excluded (or deprioritized) in the tagged/context view, until start_time arrives
+- `end_time` (tasks only): when a timed task ends. Optional, and only meaningful set together
+  with start_time — together they mark the task as a scheduled event that shows up on the daily
+  schedule (see get_schedule). Leave unset for ordinary tasks that just need a start_time gate;
+  only set it for things with an actual duration (a meeting, an appointment). Once end_time
+  passes, the task is hidden/deprioritized the same way a not-yet-started task is.
 - `energy` (tasks only): low / medium / high — context needed to engage with this item
 - `threat_level` (quests only): high / medium (default) / low — urgency/importance. Quest lines
   and tasks don't have this field. Inbox items have no such field either — the "!"/"!!" prefix
@@ -191,6 +196,9 @@ to re-derive yourself.
 - Flag any tracked task whose start_time is still in the future — it can't actually be worked on
   yet, so it's likely tracked by mistake and should probably be untracked. (Quests and quest
   lines can't be tracked, so this doesn't apply to them.)
+- Flag any active/tracked task whose end_time passed before yesterday (2+ days ago) and is
+  still unfinished — the scheduled window closed without it being marked done, so it likely
+  needs to be marked done, rescheduled, or flagged for review.
 - Flag any unfinished task/quest that still belongs to an archived quest/quest line — archiving
   doesn't cascade to children, so these were likely left behind by mistake."""
 
@@ -290,6 +298,7 @@ async def create_task(
     status: StatusType = "active",
     deadline: datetime | None = None,
     start_time: datetime | None = None,
+    end_time: datetime | None = None,
     energy: LevelType | None = None,
     size: int | None = None,
     rewards: list[RewardSpec] | None = None,
@@ -306,6 +315,7 @@ async def create_task(
                 status=status,
                 deadline=deadline,
                 start_time=start_time,
+                end_time=end_time,
                 energy=energy,
                 size=size,
             )
@@ -351,6 +361,7 @@ async def update_task(
     text: str | None = None,
     deadline: datetime | None = None,
     start_time: datetime | None = None,
+    end_time: datetime | None = None,
     energy: LevelType | None = None,
     size: int | None = None,
     quest_id: str | None = None,
@@ -368,6 +379,7 @@ async def update_task(
             text=text,
             deadline=deadline,
             start_time=start_time,
+            end_time=end_time,
             energy=energy,
             size=size,
             quest_id=quest_id,
@@ -376,6 +388,19 @@ async def update_task(
         ),
     )
     return compact(result) if result else None
+
+
+@agent.tool_plain
+async def get_schedule(for_date: date | None = None) -> list[dict]:
+    """List tasks scheduled for a given day (default: today) — tasks with both start_time
+    and end_time set, sorted by start_time. Use this to answer questions about the user's
+    daily schedule or timed events."""
+    day = for_date or date.today()
+    scheduled = [
+        t for t in TaskAccess.list()
+        if t.start_time is not None and t.end_time is not None and t.start_time.date() == day
+    ]
+    return compact_list(sorted(scheduled, key=lambda t: t.start_time))
 
 
 # --- Quest tools ---
@@ -1246,6 +1271,7 @@ class TaskRequest(BaseModel):
     status: StatusType = "active"
     deadline: datetime | None = None
     start_time: datetime | None = None
+    end_time: datetime | None = None
     energy: LevelType | None = None
     size: int | None = None
     rewards: list[RewardSpec] | None = None
@@ -1257,6 +1283,7 @@ class TaskPatchRequest(BaseModel):
     text: str | None = None
     deadline: datetime | None = None
     start_time: datetime | None = None
+    end_time: datetime | None = None
     energy: LevelType | None = None
     size: int | None = None
     quest_id: str | None = None
@@ -1303,6 +1330,7 @@ async def create_task_endpoint(request: TaskRequest) -> dict:
                 status=request.status,
                 deadline=request.deadline,
                 start_time=request.start_time,
+                end_time=request.end_time,
                 energy=request.energy,
                 size=request.size,
             )
@@ -1328,6 +1356,7 @@ async def update_task_endpoint(task_id: str, request: TaskPatchRequest) -> dict:
             text=request.text,
             deadline=request.deadline,
             start_time=request.start_time,
+            end_time=request.end_time,
             energy=request.energy,
             size=request.size,
             quest_id=request.quest_id,

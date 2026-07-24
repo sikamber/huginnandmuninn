@@ -1,6 +1,6 @@
 from __future__ import annotations
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlmodel import col
 
@@ -169,6 +169,15 @@ async def run_nightly_review(agent) -> str:
         if item.status == "tracked" and item.start_time is not None and item.start_time > now
     ]
 
+    # Radar: tasks whose scheduled end_time closed 2+ days ago (a full grace day past
+    # "ended yesterday") without being marked done — likely a timed task/event that ran over.
+    yesterday_start = datetime.combine(today - timedelta(days=1), time.min)
+    overdue_unfinished: list[tuple[object, str]] = [
+        (task, "task")
+        for task in live_tasks
+        if task.end_time is not None and task.end_time < yesterday_start
+    ]
+
     # 2b) Radar: live children left behind under an archived quest/quest line — archiving
     # doesn't cascade, so these are likely orphaned by mistake.
     archived_quests = [q for q in QuestAccess.list(include_archived=True) if q.archived]
@@ -202,7 +211,7 @@ async def run_nightly_review(agent) -> str:
     if (
         items_with_notes or done_but_flagged or due_notes
         or empty_containers or stalled_containers or items_missing_data or tracked_not_started
-        or orphaned_children
+        or orphaned_children or overdue_unfinished
     ):
         parts = []
 
@@ -322,6 +331,18 @@ async def run_nightly_review(agent) -> str:
                 "it for user review with flag_for_review if you're unsure. Flag the child "
                 "itself, not the archived parent — an archived item is excluded from the "
                 "review queue, so flagging it wouldn't surface anything.\n\n" + "\n".join(lines)
+            )
+
+        if overdue_unfinished:
+            lines = [_format_item(item, label) for item, label in overdue_unfinished]
+            parts.append(
+                "## Scheduled tasks overdue\n"
+                "These tasks have an end_time that passed before yesterday (2+ days ago) and are "
+                "still active/tracked — the scheduled window closed without the task being marked "
+                "done. Try to resolve it directly first — if it was actually completed, mark it "
+                "done; if it's still relevant, reschedule it with a new start_time/end_time. If "
+                "neither fits, flag it for user review with flag_for_review instead — once "
+                "flagged, this check leaves it alone until the user reviews it.\n\n" + "\n".join(lines)
             )
 
         prompt = (

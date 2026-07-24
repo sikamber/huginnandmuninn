@@ -6,7 +6,7 @@ import { useUpdateTask, useUpdateQuest, useCompleteTask } from "../mutations/act
 import { ActionableLeafRow, ActionableGroupHeader, type RowButton } from "./actionable-row";
 import { ActionableEditModal, type EditTarget } from "./actionable-edit-modal";
 import { useRewardToast } from "./reward-toast";
-import { isFuture } from "../start-time";
+import { isFuture, hasEnded } from "../start-time";
 import { AiChat } from "./ai-chat";
 import { BookmarkIcon, BookmarkSlashIcon, CheckIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 
@@ -38,7 +38,7 @@ function TaskRow({ task, onEdit }: { task: Task; onEdit: () => void }) {
       startTime={task.startTime}
       rewards={task.rewards}
       buttons={buttons}
-      dimmed={isFuture(task.startTime)}
+      dimmed={isFuture(task.startTime) || hasEnded(task.endTime)}
     />
   );
 }

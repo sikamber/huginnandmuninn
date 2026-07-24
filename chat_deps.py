@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 # Modes actually reachable from the frontend (sent as ChatRequest.mode).
-HttpChatMode = Literal["inbox", "review", "quest-log", "available-quests", "progress"]
+HttpChatMode = Literal["inbox", "review", "quest-log", "available-quests", "progress", "schedule"]
 
 # Full domain the system prompt needs to branch on, including the nightly job's
 # own internal, non-HTTP mode.

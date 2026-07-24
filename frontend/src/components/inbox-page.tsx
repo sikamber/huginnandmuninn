@@ -1,65 +1,40 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AiChat } from "./ai-chat";
-
-interface InboxItem {
-  id: string;
-  text: string;
-  status: string;
-}
-
-interface InboxState {
-  item: InboxItem | null;
-  count: number;
-}
+import { useInboxNext } from "../queries/inbox";
+import { useDropInboxItem, useAdvanceInboxItem } from "../mutations/inbox";
 
 export function InboxPage() {
   const [content, setContent] = useState("");
   const [dropStatus, setDropStatus] = useState<"idle" | "saving" | "saved">("idle");
-  const [state, setState] = useState<InboxState | null>(null);
-  const [acting, setActing] = useState(false);
+  const { data, error, refetch } = useInboxNext();
+  const dropItem = useDropInboxItem();
+  const advanceItem = useAdvanceInboxItem();
 
-  async function load() {
-    const data = await fetch("/inbox/next").then(r => r.json());
-    setState(data);
-  }
-
-  useEffect(() => { load(); }, []);
+  const item = data?.item ?? null;
+  const count = data?.count ?? 0;
 
   async function drop() {
     if (!content.trim() || dropStatus === "saving") return;
     setDropStatus("saving");
-    await fetch("/inbox", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: content }),
-    });
+    await dropItem.mutateAsync(content);
     setContent("");
     setDropStatus("saved");
     setTimeout(() => setDropStatus("idle"), 2000);
-    load();
   }
 
-  async function advance(action: "processed" | "deferred") {
-    if (!state?.item || acting) return;
-    setActing(true);
-    const data = await fetch("/inbox/advance", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ item_id: state.item.id, action }),
-    }).then(r => r.json());
-    setState(data);
-    setActing(false);
+  function advance(action: "processed" | "deferred") {
+    if (!item || advanceItem.isPending) return;
+    advanceItem.mutate({ itemId: item.id, action });
   }
-
-  const item = state?.item ?? null;
-  const count = state?.count ?? 0;
 
   function getContext() {
     if (!item) return "";
     return `[Processing inbox item: "${item.text}"]\n`;
   }
+
+  if (error) return <div className="text-[var(--c-danger)] text-sm">Error loading inbox!</div>;
 
   return (
     <div>
@@ -84,10 +59,10 @@ export function InboxPage() {
 
       <div className="flex items-center gap-4 mb-4 px-3.5 py-2.5 hud-panel hud-clip-sm text-sm text-[var(--c-text-muted)]">
         <span className="font-mono"><strong className={count > 0 ? "text-[var(--c-accent)]" : ""}>{count}</strong> to process</span>
-        <button onClick={load} className="ml-auto text-xs font-mono px-2 py-0.5 text-[var(--c-text-secondary)] hover:text-[var(--c-accent)]">↺ Refresh</button>
+        <button onClick={() => refetch()} className="ml-auto text-xs font-mono px-2 py-0.5 text-[var(--c-text-secondary)] hover:text-[var(--c-accent)]">↺ Refresh</button>
       </div>
 
-      {!state ? (
+      {!data ? (
         <div className="text-[var(--c-text-dim)]">Loading…</div>
       ) : !item ? (
         <div className="text-[var(--c-text-muted)] text-sm py-6">Inbox clear.</div>
@@ -99,14 +74,14 @@ export function InboxPage() {
           <div className="flex gap-2 flex-wrap">
             <button
               onClick={() => advance("processed")}
-              disabled={acting}
+              disabled={advanceItem.isPending}
               className="font-mono text-xs uppercase tracking-wider px-3 py-1.5 bg-[var(--c-accent)] text-[var(--c-accent-text)] font-bold hover:bg-[var(--c-accent-hover)] disabled:opacity-50"
             >
               Mark processed
             </button>
             <button
               onClick={() => advance("deferred")}
-              disabled={acting}
+              disabled={advanceItem.isPending}
               className="font-mono text-xs uppercase tracking-wider px-3 py-1.5 bg-[var(--c-bg-muted)] text-[var(--c-text-secondary)] border border-[var(--c-border)] hover:bg-[var(--c-bg-panel-raised)] disabled:opacity-50"
             >
               Defer
@@ -115,7 +90,7 @@ export function InboxPage() {
         </div>
       )}
 
-      <AiChat key={item?.id ?? "empty"} mode="inbox" energy={null} getContext={getContext} />
+      <AiChat key={item?.id ?? "empty"} mode="inbox" energy={null} getContext={getContext} onRefresh={() => refetch()} />
     </div>
   );
 }

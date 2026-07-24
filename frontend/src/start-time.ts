@@ -6,12 +6,16 @@ export function isFuture(iso?: string): boolean {
   return !!iso && new Date(iso).getTime() > Date.now()
 }
 
-export function isLaterToday(iso?: string): boolean {
-  if (!iso || !isFuture(iso)) return false
-  return startOfDay(new Date(iso)).getTime() === startOfDay(new Date()).getTime()
+export function hasEnded(iso?: string): boolean {
+  return !!iso && new Date(iso).getTime() < Date.now()
 }
 
-export function isTomorrowOrLater(iso?: string): boolean {
-  if (!iso) return false
-  return startOfDay(new Date(iso)).getTime() > startOfDay(new Date()).getTime()
+export function isToday(iso?: string): boolean {
+  return !!iso && startOfDay(new Date(iso)).getTime() === startOfDay(new Date()).getTime()
+}
+
+export function isNow(startIso?: string, endIso?: string): boolean {
+  if (!startIso || !endIso) return false
+  const now = Date.now()
+  return new Date(startIso).getTime() <= now && now <= new Date(endIso).getTime()
 }

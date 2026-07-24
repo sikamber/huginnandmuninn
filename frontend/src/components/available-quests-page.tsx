@@ -5,7 +5,7 @@ import type { Task, Quest, QuestLine } from "../queries/actionables";
 import { useUpdateTask, useUpdateQuest, useUpdateQuestLine } from "../mutations/actionables";
 import { ActionableLeafRow, ActionableGroupHeader, type RowButton } from "./actionable-row";
 import { ActionableEditModal, type EditTarget } from "./actionable-edit-modal";
-import { isFuture } from "../start-time";
+import { isFuture, hasEnded } from "../start-time";
 import { AiChat } from "./ai-chat";
 import { PencilSquareIcon, PlayIcon } from "@heroicons/react/24/outline";
 
@@ -32,7 +32,7 @@ function TaskRow({ task, onEdit }: { task: Task; onEdit: () => void }) {
       startTime={task.startTime}
       rewards={task.rewards}
       buttons={buttons}
-      dimmed={isFuture(task.startTime)}
+      dimmed={isFuture(task.startTime) || hasEnded(task.endTime)}
     />
   );
 }

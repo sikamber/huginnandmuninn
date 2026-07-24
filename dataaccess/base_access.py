@@ -172,10 +172,7 @@ class ActionableAccess[M: ActionableFields, F: ActionableFields](
 
     @classmethod
     def list_for_user_review(cls):
-        return cls.list(
-            (col(cls.db_model.user_review_flag).is_(True)),
-            status=["available", "active"],
-        )
+        return cls.list(col(cls.db_model.user_review_flag).is_(True))
 
     @classmethod
     def list_unevaluated(cls) -> list[M]:

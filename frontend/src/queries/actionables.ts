@@ -46,6 +46,7 @@ type TaskFromAPI = BaseItemFromAPI & {
   energy?: LevelType
   quest_id?: string
   context_tags?: string[]
+  end_time?: string
 }
 
 type ActionablesResponse = {
@@ -99,6 +100,7 @@ export type Task = BaseItem & {
   energy?: LevelType
   questId?: string
   contextTags?: string[]
+  endTime?: string
 }
 
 type ActionablesData = {
@@ -162,6 +164,7 @@ function toTask(task: TaskFromAPI): Task {
     energy: task.energy,
     questId: task.quest_id,
     contextTags: task.context_tags,
+    endTime: task.end_time,
   }
 }
 

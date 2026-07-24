@@ -44,6 +44,7 @@ export function useCreateTask() {
       status?: StatusType
       deadline?: string
       startTime?: string
+      endTime?: string
       energy?: LevelType
       size?: number
       rewards?: RewardInput[]
@@ -55,6 +56,7 @@ export function useCreateTask() {
         status: input.status,
         deadline: input.deadline,
         start_time: input.startTime,
+        end_time: input.endTime,
         energy: input.energy,
         size: input.size,
         rewards: input.rewards?.map(toRewardSpec),
@@ -73,6 +75,7 @@ export function useUpdateTask() {
       text?: string
       deadline?: string
       startTime?: string
+      endTime?: string
       energy?: LevelType
       size?: number
       questId?: string | null
@@ -85,6 +88,7 @@ export function useUpdateTask() {
         text: input.text,
         deadline: input.deadline,
         start_time: input.startTime,
+        end_time: input.endTime,
         energy: input.energy,
         size: input.size,
         quest_id: input.questId,

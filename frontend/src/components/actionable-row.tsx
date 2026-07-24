@@ -45,7 +45,7 @@ function Chips({ threatLevel, energy, deadline, startTime, rewards }: { threatLe
   );
 }
 
-export function ActionableLeafRow({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed }: {
+export function ActionableLeafRow({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed, strikethrough }: {
   title: string;
   threatLevel?: LevelType;
   energy?: LevelType;
@@ -54,11 +54,12 @@ export function ActionableLeafRow({ title, threatLevel, energy, deadline, startT
   rewards?: Reward[];
   buttons: RowButton[];
   dimmed?: boolean;
+  strikethrough?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-4 py-1.5 flex-wrap sm:flex-nowrap" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
-        <span className="truncate text-sm text-[var(--c-text-primary)]">{title}</span>
+        <span className={`truncate text-sm text-[var(--c-text-primary)] ${strikethrough ? "line-through" : ""}`}>{title}</span>
         <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">

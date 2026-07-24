@@ -10,6 +10,7 @@ import { ContextTasks } from "./components/context-tasks";
 import { ResourceOverview } from "./components/resource-overview";
 import { QuestLogPage } from "./components/quest-log-page";
 import { AvailableQuestsPage } from "./components/available-quests-page";
+import { SchedulePage } from "./components/schedule-page";
 import { InboxPage } from "./components/inbox-page";
 import { ReviewPage } from "./components/review-page";
 import { FocusPage } from "./components/focus-page";
@@ -21,6 +22,7 @@ export const MODES = [
   { id: "review", label: "Review", component: ReviewPage },
   { id: "quest-log", label: "Quest Log", component: QuestLogPage },
   { id: "available-quests", label: "Available Quests", component: AvailableQuestsPage },
+  { id: "schedule", label: "Schedule", component: SchedulePage },
   { id: "settings", label: "Settings", component: SettingsPage }
 ] as const
 
@@ -80,7 +82,7 @@ export default function App() {
           </div>
 
           {mode !== "focus" && (
-            <div className="flex flex-col gap-4 p-4 lg:w-80 lg:shrink-0">
+            <div className="flex flex-col gap-4 p-4 lg:w-80 xl:w-140 lg:shrink-0">
               <TrackedTasks />
               <ContextTasks />
               <ResourceOverview />

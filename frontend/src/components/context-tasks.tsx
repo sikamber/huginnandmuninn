@@ -6,7 +6,7 @@ import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 import { BatteryChip, DueChip, StartChip } from "./chips.tsx"
 import { RewardBadges } from "./reward-badges.tsx"
 import { useRewardToast } from "./reward-toast"
-import { isLaterToday, isTomorrowOrLater } from "../start-time"
+import { isFuture, hasEnded } from "../start-time"
 import { BookmarkIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
@@ -15,10 +15,9 @@ function ContextTaskLine({ task }: { task: Task }) {
   const completeTask = useCompleteTask()
   const updateTask = useUpdateTask()
   const { notify } = useRewardToast()
-  const dimmed = isLaterToday(startTime)
 
   return (
-    <div className="flex items-center justify-between gap-4 py-1" style={{ opacity: dimmed ? 0.5 : 1 }}>
+    <div className="flex items-center justify-between gap-4 py-1">
       <div className="flex items-center gap-2 min-w-0">
         <span className="truncate text-sm text-[var(--c-text-primary)]">{task.title}</span>
         {energy && < BatteryChip level={energy} />}
@@ -59,24 +58,15 @@ export function ContextTasks() {
   const contextTags = Array.from(
     new Set(
       tasks
-        .filter(t => (t.status === "active" || t.status === "tracked") && !isTomorrowOrLater(t.startTime))
+        .filter(t => (t.status === "active" || t.status === "tracked") && !isFuture(t.startTime) && !hasEnded(t.endTime))
         .flatMap(t => t.contextTags ?? [])
     )
   ).sort()
 
   const shownTasks = selectedTag
     ? tasks
-      .filter(t => t.status === "active" && (t.contextTags ?? []).includes(selectedTag) && !isTomorrowOrLater(t.startTime))
-      .sort((a, b) => {
-        const aLater = isLaterToday(a.startTime) ? 1 : 0
-        const bLater = isLaterToday(b.startTime) ? 1 : 0
-        if (aLater !== bLater) return aLater - bLater
-        // Both in the "starts later today" group — order by actual start time.
-        if (aLater && a.startTime && b.startTime) {
-          return new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
-        }
-        return 0
-      })
+      .filter(t => t.status === "active" && (t.contextTags ?? []).includes(selectedTag) && !isFuture(t.startTime) && !hasEnded(t.endTime))
+      .sort((a, b) => (a.startTime ? new Date(a.startTime).getTime() : 0) - (b.startTime ? new Date(b.startTime).getTime() : 0))
     : []
 
   if (!tasks) return null

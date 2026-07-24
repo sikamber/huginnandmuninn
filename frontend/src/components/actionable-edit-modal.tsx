@@ -17,6 +17,7 @@ type Form = {
   status: StatusType;
   deadline: string;
   startTime: string;
+  endTime: string;
   energy: LevelType | "";
   size: string;
   threatLevel: LevelType | "";
@@ -47,6 +48,7 @@ function toForm(target: EditTarget): Form {
     status: item.status,
     deadline: toDateInput(item.deadline),
     startTime: toDateTimeLocalInput(item.startTime),
+    endTime: target.type === "task" ? toDateTimeLocalInput(target.item.endTime) : "",
     energy: target.type === "task" ? (target.item.energy ?? "") : "",
     size: item.size != null ? String(item.size) : "",
     threatLevel: target.type === "quest" ? (target.item.threatLevel ?? "") : "",
@@ -97,6 +99,7 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
         taskId: target.item.id,
         ...common,
         status: form.status,
+        endTime: form.endTime || undefined,
         energy: form.energy || undefined,
         questId: form.questId === "" ? null : form.questId,
         contextTags: form.contextTags.trim() === "" ? [] : form.contextTags.split(",").map((t) => t.trim()).filter(Boolean),
@@ -155,6 +158,12 @@ export function ActionableEditModal({ target, allQuests, allQuestLines, onClose 
           <label className={labelCls}>Start time</label>
           <input type="datetime-local" className={inputCls} value={form.startTime} onChange={(e) => set("startTime", e.target.value)} />
         </div>
+        {target.type === "task" && (
+          <div>
+            <label className={labelCls}>End time</label>
+            <input type="datetime-local" className={inputCls} value={form.endTime} onChange={(e) => set("endTime", e.target.value)} />
+          </div>
+        )}
         <div>
           <label className={labelCls}>Size</label>
           <input className={inputCls} value={form.size} onChange={(e) => set("size", e.target.value)} />
