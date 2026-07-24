@@ -12,3 +12,5 @@ from .gamification_access import (
     ResourceAccess as ResourceAccess,
     RewardAccess as RewardAccess,
 )
+from .time_event_access import TimeEventAccess as TimeEventAccess
+from .trigger_event_access import TriggerEventAccess as TriggerEventAccess

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 
 from sqlalchemy import String
 from sqlmodel import Field
@@ -39,17 +39,20 @@ class ResourceFields(ItemFields):
     regen_mode: RegenMode = Field(
         default="none",
         sa_type=String,
-        description="Automatic nightly adjustment: fixed rate/day, or proportional to the gap from default_amount",
+        description="Automatic adjustment applied continuously (checked whenever the time engine "
+        "runs, not just nightly): fixed rate/day, or proportional to the gap from default_amount",
     )
     regen_rate: float = Field(
         default=0,
-        description="fixed: amount added per day (negative = decay). proportional: fraction of the gap to default_amount closed per day",
+        description="fixed: amount added per day, applied proportionally to elapsed time (negative "
+        "= decay). proportional: fraction of the gap to default_amount closed per day, compounded "
+        "continuously over elapsed time",
     )
     default_amount: float | None = Field(
         default=None, description="Setpoint that automatic adjustment moves toward"
     )
-    last_regen_at: date | None = Field(
-        default=None, description="Last day automatic adjustment was applied"
+    last_regen_at: datetime | None = Field(
+        default=None, description="Last moment automatic adjustment was applied"
     )
 
 

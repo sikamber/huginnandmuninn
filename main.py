@@ -27,13 +27,7 @@ from pydantic_ai.messages import (
     TextPart,
     UserPromptPart,
 )
-from pydantic_ai.models.anthropic import AnthropicModelSettings
 from sqlmodel import col
-
-CACHE_SETTINGS = AnthropicModelSettings(
-    anthropic_cache_tool_definitions="1h",
-    anthropic_cache_instructions="1h",
-)
 
 from backup import (
     SchemaVersionError,
@@ -41,7 +35,7 @@ from backup import (
     import_data as apply_import_data,
 )
 from cache import response_cache
-from chat_deps import ChatDeps, ChatMode, HttpChatMode
+from chat_deps import ChatDeps, ChatMode, HttpChatMode, CACHE_SETTINGS
 from database import create_tables
 from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, RegenMode, level_progress
 from tool_events import extract_tool_events
@@ -63,6 +57,9 @@ from models import (
     SkillFields,
     ResourceFields,
     RewardFields,
+    TimeEventFields,
+    TriggerEventFields,
+    TriggerRewardFields,
 )
 from dataaccess import (
     TaskAccess,
@@ -77,8 +74,10 @@ from dataaccess import (
     SkillAccess,
     ResourceAccess,
     RewardAccess,
+    TimeEventAccess,
+    TriggerEventAccess,
 )
-from jobs import run_nightly_review
+import time_engine
 from review import get_all_review_items, get_next_review_item_formatted
 
 # scheduler = AsyncIOScheduler(timezone="Europe/Copenhagen")
@@ -91,6 +90,9 @@ from review import get_all_review_items, get_next_review_item_formatted
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_tables()
+    time_engine.register(time_engine.NightlyReviewHandler(agent))
+    time_engine.register(time_engine.ResourceRegenHandler())
+    time_engine.register(time_engine.TimeEventTriggerHandler())
     # scheduler.add_job(_ai_review_job, "cron", hour=2, minute=0)
     # scheduler.start()
     yield
@@ -301,6 +303,7 @@ async def create_task(
     end_time: datetime | None = None,
     energy: LevelType | None = None,
     size: int | None = None,
+    context_tags: list[str] | None = None,
     rewards: list[RewardSpec] | None = None,
 ) -> dict:
     """Create a single action. Tasks belong to quests (quest_id), never directly to quest lines.
@@ -318,6 +321,7 @@ async def create_task(
                 end_time=end_time,
                 energy=energy,
                 size=size,
+                context_tags=context_tags,
             )
         )
     )
@@ -392,15 +396,22 @@ async def update_task(
 
 @agent.tool_plain
 async def get_schedule(for_date: date | None = None) -> list[dict]:
-    """List tasks scheduled for a given day (default: today) — tasks with both start_time
-    and end_time set, sorted by start_time. Use this to answer questions about the user's
-    daily schedule or timed events."""
+    """List tasks and time events scheduled for a given day (default: today) — tasks with
+    both start_time and end_time set, plus TimeEvents (fixed-window events like "sleep" or
+    "commute" that aren't completable tasks), sorted together by start_time. Use this to
+    answer questions about the user's daily schedule or timed events."""
     day = for_date or date.today()
-    scheduled = [
-        t for t in TaskAccess.list()
+    scheduled_tasks = [
+        {"type": "task", **compact(t)}
+        for t in TaskAccess.list()
         if t.start_time is not None and t.end_time is not None and t.start_time.date() == day
     ]
-    return compact_list(sorted(scheduled, key=lambda t: t.start_time))
+    scheduled_events = [
+        {"type": "time_event", **compact(e)}
+        for e in TimeEventAccess.list()
+        if e.start_time.date() == day
+    ]
+    return sorted(scheduled_tasks + scheduled_events, key=lambda item: item["start_time"])
 
 
 # --- Quest tools ---
@@ -507,6 +518,7 @@ async def create_quest_line(
     text: str | None = None,
     deadline: datetime | None = None,
     start_time: datetime | None = None,
+    size: int | None = None,
 ) -> dict:
     """Create a long-running project."""
     response_cache.invalidate()
@@ -518,6 +530,7 @@ async def create_quest_line(
                 status=status,
                 deadline=deadline,
                 start_time=start_time,
+                size=size,
             )
         )
     )
@@ -720,7 +733,9 @@ async def create_resource(
 ) -> dict:
     """Create a spendable resource. `amount` is always clamped to [0, maximum].
     `positive` marks whether more of this resource is good (default) or bad.
-    Optional automatic nightly adjustment via regen_mode:
+    Optional automatic adjustment via regen_mode, applied continuously against
+    elapsed time (not just once a night — checking sooner applies a
+    proportionally smaller amount, it doesn't wait for a full day):
     'fixed' adds regen_rate per day (negative = decay; stops at default_amount if set),
     'proportional' closes regen_rate (a fraction, e.g. 0.1) of the gap to default_amount per day."""
     response_cache.invalidate()
@@ -844,6 +859,176 @@ async def get_reward(reward_id: str) -> dict | None:
     """Fetch a single reward by id."""
     reward = RewardAccess.get(reward_id)
     return compact(reward) if reward else None
+
+
+# --- Time event tools ---
+# TimeEvents are fixed start/end windows shown on the schedule page (e.g. "sleep",
+# "commute") — unlike tasks they are never completed, and any resource adjustment
+# they carry is applied automatically once start_time passes (not by the AI).
+
+
+@agent.tool_plain
+async def create_time_event(
+    title: str,
+    start_time: datetime,
+    end_time: datetime,
+    text: str | None = None,
+    resource_id: str | None = None,
+    resource_amount: float | None = None,
+) -> dict:
+    """Create a time event — a fixed start/end window on the schedule (not a completable
+    task). If resource_id/resource_amount are both set, that resource delta is applied
+    automatically once start_time passes."""
+    response_cache.invalidate()
+    return compact(
+        TimeEventAccess.create(
+            TimeEventFields(
+                title=title,
+                text=text or "",
+                start_time=start_time,
+                end_time=end_time,
+                resource_id=resource_id,
+                resource_amount=resource_amount,
+            )
+        )
+    )
+
+
+@agent.tool_plain
+async def update_time_event(
+    time_event_id: str,
+    title: str | None = None,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    text: str | None = None,
+    resource_id: str | None = None,
+    resource_amount: float | None = None,
+) -> dict | None:
+    """Update a time event's schedule window or resource adjustment."""
+    response_cache.invalidate()
+    result = TimeEventAccess.update(
+        time_event_id,
+        _patch(
+            TimeEventFields,
+            title=title,
+            start_time=start_time,
+            end_time=end_time,
+            text=text,
+            resource_id=resource_id,
+            resource_amount=resource_amount,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_time_events() -> list[dict]:
+    """List all time events."""
+    return compact_list(TimeEventAccess.list())
+
+
+@agent.tool_plain
+async def get_time_event(time_event_id: str) -> dict | None:
+    """Fetch a single time event by id."""
+    event = TimeEventAccess.get(time_event_id)
+    return compact(event) if event else None
+
+
+# --- Trigger event tools ---
+# TriggerEvents are things that can happen during the day — the user fires them
+# manually (unlike tasks, the same one can fire repeatedly) and each fire grants its
+# attached rewards/spends resources on the spot, via set_trigger_event_rewards below.
+
+
+@agent.tool_plain
+async def create_trigger_event(
+    title: str, text: str | None = None, active: bool = True
+) -> dict:
+    """Create a trigger event — something the user can fire repeatedly (not a
+    completable task) to grant its attached rewards. Attach rewards afterward with
+    set_trigger_event_rewards."""
+    response_cache.invalidate()
+    return compact(
+        TriggerEventAccess.create(
+            TriggerEventFields(title=title, text=text or "", active=active)
+        )
+    )
+
+
+@agent.tool_plain
+async def update_trigger_event(
+    trigger_event_id: str,
+    title: str | None = None,
+    text: str | None = None,
+    active: bool | None = None,
+    archived: bool | None = None,
+) -> dict | None:
+    """Update a trigger event, or archive it to hide it without deleting it."""
+    response_cache.invalidate()
+    result = TriggerEventAccess.update(
+        trigger_event_id,
+        _patch(
+            TriggerEventFields,
+            title=title,
+            text=text,
+            active=active,
+            archived=archived,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_trigger_events(active: bool | None = True) -> list[dict]:
+    """List trigger events. By default only active ones."""
+    return compact_list(TriggerEventAccess.list(active=active))
+
+
+@agent.tool_plain
+async def get_trigger_event(trigger_event_id: str) -> dict | None:
+    """Fetch a single trigger event by id."""
+    event = TriggerEventAccess.get(trigger_event_id)
+    return compact(event) if event else None
+
+
+@agent.tool_plain
+async def set_trigger_event_rewards(
+    trigger_event_id: str, rewards: list[RewardSpec]
+) -> list[dict] | dict:
+    """Replace the reward definitions on a trigger event. Each reward names exactly one
+    skill_id or resource_id and an amount — same rules as set_rewards. Unlike task/quest
+    rewards these are reusable definitions, applied fresh every time the event fires."""
+    response_cache.invalidate()
+    try:
+        created = TriggerEventAccess.set_rewards(
+            trigger_event_id,
+            [
+                TriggerRewardFields(
+                    trigger_event_id=trigger_event_id,
+                    skill_id=spec.skill_id,
+                    resource_id=spec.resource_id,
+                    amount=spec.amount,
+                )
+                for spec in rewards
+            ],
+        )
+    except ValueError as e:
+        return {"error": str(e)}
+    return compact_list(created)
+
+
+@agent.tool_plain
+async def list_trigger_event_rewards(trigger_event_id: str) -> list[dict]:
+    """List the reward definitions attached to a trigger event."""
+    return compact_list(TriggerEventAccess.list_rewards(trigger_event_id))
+
+
+@agent.tool_plain
+async def fire_trigger_event(trigger_event_id: str) -> list[dict]:
+    """Fire a trigger event on the user's behalf, applying all its attached rewards.
+    Safe to call repeatedly — trigger events are not completed, they're just fired."""
+    response_cache.invalidate()
+    return TriggerEventAccess.fire(trigger_event_id)
 
 
 # --- Review tools ---
@@ -1274,6 +1459,7 @@ class TaskRequest(BaseModel):
     end_time: datetime | None = None
     energy: LevelType | None = None
     size: int | None = None
+    context_tags: list[str] | None = None
     rewards: list[RewardSpec] | None = None
 
 
@@ -1333,6 +1519,7 @@ async def create_task_endpoint(request: TaskRequest) -> dict:
                 end_time=request.end_time,
                 energy=request.energy,
                 size=request.size,
+                context_tags=request.context_tags,
             )
         )
     )
@@ -1476,6 +1663,7 @@ class QuestLineRequest(BaseModel):
     text: str = ""
     deadline: datetime | None = None
     start_time: datetime | None = None
+    size: int | None = None
 
 
 class QuestLinePatchRequest(BaseModel):
@@ -1519,6 +1707,7 @@ async def create_quest_line_endpoint(request: QuestLineRequest) -> dict:
                 status=request.status,
                 deadline=request.deadline,
                 start_time=request.start_time,
+                size=request.size,
             )
         )
     )
@@ -1719,8 +1908,9 @@ async def complete_task(task_id: str) -> dict:
 
 @app.post("/jobs/ai-review")
 async def trigger_ai_review() -> dict:
-    """Manually trigger the nightly review job."""
-    summary = await run_nightly_review(agent)
+    """Manually run the time engine: checks every registered handler (AI
+    review, resource regen, time-event triggers) and runs whichever are due."""
+    summary = await time_engine.run_check()
     return {"summary": summary}
 
 
@@ -1954,6 +2144,185 @@ async def get_reward_endpoint(reward_id: str) -> dict:
     if not reward:
         raise HTTPException(status_code=404, detail="Reward not found")
     return compact(reward)
+
+
+# --- Time events ---
+
+
+class TimeEventRequest(BaseModel):
+    title: str
+    start_time: datetime
+    end_time: datetime
+    text: str = ""
+    resource_id: str | None = None
+    resource_amount: float | None = None
+
+
+class TimeEventPatchRequest(BaseModel):
+    title: str | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    text: str | None = None
+    resource_id: str | None = None
+    resource_amount: float | None = None
+
+
+@app.get("/time-events")
+async def time_events_data() -> dict:
+    return {"time_events": compact_list(TimeEventAccess.list())}
+
+
+@app.get("/time-events/{time_event_id}")
+async def get_time_event_endpoint(time_event_id: str) -> dict:
+    event = TimeEventAccess.get(time_event_id)
+    if not event:
+        raise HTTPException(status_code=404, detail="Time event not found")
+    return compact(event)
+
+
+@app.post("/time-events")
+async def create_time_event_endpoint(request: TimeEventRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        TimeEventAccess.create(
+            TimeEventFields(
+                title=request.title,
+                text=request.text,
+                start_time=request.start_time,
+                end_time=request.end_time,
+                resource_id=request.resource_id,
+                resource_amount=request.resource_amount,
+            )
+        )
+    )
+
+
+@app.patch("/time-events/{time_event_id}")
+async def update_time_event_endpoint(
+    time_event_id: str, request: TimeEventPatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = TimeEventAccess.update(
+        time_event_id,
+        _patch(
+            TimeEventFields,
+            title=request.title,
+            start_time=request.start_time,
+            end_time=request.end_time,
+            text=request.text,
+            resource_id=request.resource_id,
+            resource_amount=request.resource_amount,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Time event not found")
+    return compact(result)
+
+
+# --- Trigger events ---
+
+
+class TriggerEventRequest(BaseModel):
+    title: str
+    text: str = ""
+    active: bool = True
+
+
+class TriggerEventPatchRequest(BaseModel):
+    title: str | None = None
+    text: str | None = None
+    active: bool | None = None
+    archived: bool | None = None
+
+
+@app.get("/trigger-events")
+async def trigger_events_data(
+    active: bool | None = None, include_archived: bool = False
+) -> dict:
+    return {
+        "trigger_events": compact_list(
+            TriggerEventAccess.list(active=active, include_archived=include_archived)
+        )
+    }
+
+
+@app.get("/trigger-events/{trigger_event_id}")
+async def get_trigger_event_endpoint(trigger_event_id: str) -> dict:
+    event = TriggerEventAccess.get(trigger_event_id)
+    if not event:
+        raise HTTPException(status_code=404, detail="Trigger event not found")
+    return compact(event)
+
+
+@app.post("/trigger-events")
+async def create_trigger_event_endpoint(request: TriggerEventRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        TriggerEventAccess.create(
+            TriggerEventFields(
+                title=request.title, text=request.text, active=request.active
+            )
+        )
+    )
+
+
+@app.patch("/trigger-events/{trigger_event_id}")
+async def update_trigger_event_endpoint(
+    trigger_event_id: str, request: TriggerEventPatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = TriggerEventAccess.update(
+        trigger_event_id,
+        _patch(
+            TriggerEventFields,
+            title=request.title,
+            text=request.text,
+            active=request.active,
+            archived=request.archived,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Trigger event not found")
+    return compact(result)
+
+
+@app.get("/trigger-events/{trigger_event_id}/rewards")
+async def trigger_event_rewards_data(trigger_event_id: str) -> dict:
+    return {
+        "rewards": compact_list(TriggerEventAccess.list_rewards(trigger_event_id))
+    }
+
+
+@app.post("/trigger-events/{trigger_event_id}/rewards")
+async def set_trigger_event_rewards_endpoint(
+    trigger_event_id: str, request: list[RewardSpec]
+) -> dict:
+    response_cache.invalidate()
+    try:
+        created = TriggerEventAccess.set_rewards(
+            trigger_event_id,
+            [
+                TriggerRewardFields(
+                    trigger_event_id=trigger_event_id,
+                    skill_id=spec.skill_id,
+                    resource_id=spec.resource_id,
+                    amount=spec.amount,
+                )
+                for spec in request
+            ],
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"rewards": compact_list(created)}
+
+
+@app.post("/trigger-events/{trigger_event_id}/fire")
+async def fire_trigger_event_endpoint(trigger_event_id: str) -> dict:
+    event = TriggerEventAccess.get(trigger_event_id)
+    if not event:
+        raise HTTPException(status_code=404, detail="Trigger event not found")
+    response_cache.invalidate()
+    return {"applied": TriggerEventAccess.fire(trigger_event_id)}
 
 
 @app.get("/ai-calls")

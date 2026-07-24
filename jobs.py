@@ -1,11 +1,12 @@
 from __future__ import annotations
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
 from sqlmodel import col
 
 from cache import response_cache
-from chat_deps import ChatDeps
+from chat_deps import ChatDeps, CACHE_SETTINGS
 from models import GMNote, GMNoteFields, InboxItemFields, Task, Quest
 from dataaccess import (
     TaskAccess,
@@ -14,7 +15,6 @@ from dataaccess import (
     GMNoteAccess,
     InboxAccess,
     AICallAccess,
-    ResourceAccess,
 )
 
 REGULAR_CHECKIN_DAYS = 14
@@ -78,18 +78,49 @@ def _format_missing_data_item(item, label: str) -> str:
     return "\n".join(lines)
 
 
-async def run_nightly_review(agent) -> str:
-    """Run the nightly GM-note-driven review job. Returns a summary written to the inbox."""
-    today = date.today()
+@dataclass
+class ReviewSignals:
+    """Everything the nightly review reasons about, gathered in one cheap,
+    read-only pass so it can be reused by the due-check, the AI-facing prompt,
+    and the after-the-fact verify step without three divergent implementations."""
 
-    # 0) Resource decay/replenishment — before the AI step so an AI failure
-    # never skips it, and isolated so a regen failure never kills the review.
-    resource_adjustments: list[str] = []
-    try:
-        resource_adjustments = ResourceAccess.apply_daily_regen(today)
-    except Exception:
-        logger.exception("Resource regen failed during nightly review")
+    unevaluated: list[tuple[object, str]]
+    items_with_notes: list[tuple[object, str]]
+    notes_by_target: dict[str, list[GMNote]]
+    done_but_flagged: list[tuple[object, str]]
+    due_notes: list[GMNote]
+    unfinished_targets: dict[str, tuple[object, str]]
+    empty_containers: list[tuple[object, str]]
+    stalled_containers: list[tuple[object, str]]
+    items_missing_data: list[tuple[object, str]]
+    tracked_not_started: list[tuple[object, str]]
+    orphaned_children: list[tuple[object, str]]
+    overdue_unfinished: list[tuple[object, str]]
 
+    @property
+    def has_ai_relevant_work(self) -> bool:
+        return bool(
+            self.items_with_notes
+            or self.done_but_flagged
+            or self.due_notes
+            or self.empty_containers
+            or self.stalled_containers
+            or self.items_missing_data
+            or self.tracked_not_started
+            or self.orphaned_children
+            or self.overdue_unfinished
+        )
+
+
+def _missing_regularcheckin_exists(unfinished_targets: dict[str, tuple[object, str]]) -> bool:
+    have_checkin = {
+        n.target_id
+        for n in GMNoteAccess.list(col(GMNote.note_type) == "regularcheckin")
+    }
+    return any(item.id not in have_checkin for item, _ in unfinished_targets.values())
+
+
+def _gather_review_signals(today: date) -> ReviewSignals:
     # 1) Done-but-unevaluated tasks/quests/quest lines: find ones with a "mark_done" GM note
     unevaluated: list[tuple[object, str]] = [
         (item, label)
@@ -207,19 +238,63 @@ async def run_nightly_review(agent) -> str:
         if n.target_id in unfinished_targets and n.target_id not in flagged_ids
     ]
 
-    # 4) AI step — only if there's anything to act on
-    if (
-        items_with_notes or done_but_flagged or due_notes
-        or empty_containers or stalled_containers or items_missing_data or tracked_not_started
-        or orphaned_children or overdue_unfinished
-    ):
+    return ReviewSignals(
+        unevaluated=unevaluated,
+        items_with_notes=items_with_notes,
+        notes_by_target=notes_by_target,
+        done_but_flagged=done_but_flagged,
+        due_notes=due_notes,
+        unfinished_targets=unfinished_targets,
+        empty_containers=empty_containers,
+        stalled_containers=stalled_containers,
+        items_missing_data=items_missing_data,
+        tracked_not_started=tracked_not_started,
+        orphaned_children=orphaned_children,
+        overdue_unfinished=overdue_unfinished,
+    )
+
+
+def nightly_review_is_due() -> bool:
+    """Cheap, no-AI check: is there anything for run_nightly_review to do right
+    now — an AI-relevant radar/note condition, an unevaluated item still to
+    stamp, or an unfinished item still missing a regularcheckin note? Safe to
+    call as often as you like."""
+    signals = _gather_review_signals(date.today())
+    return (
+        signals.has_ai_relevant_work
+        or bool(signals.unevaluated)
+        or _missing_regularcheckin_exists(signals.unfinished_targets)
+    )
+
+
+def nightly_review_verify_closed() -> str | None:
+    """Re-run the AI-relevant scan after run_nightly_review completes. If
+    anything is still due, the AI didn't actually close it out (e.g. forgot to
+    deactivate a note or clear a flag) — surfaced here instead of silently
+    retrying the same condition forever."""
+    signals = _gather_review_signals(date.today())
+    if signals.has_ai_relevant_work:
+        return (
+            "Nightly review ran but AI-relevant conditions are still present "
+            "afterward — check GM notes/flags for something that wasn't closed out."
+        )
+    return None
+
+
+async def run_nightly_review(agent) -> str:
+    """Run the nightly GM-note-driven review job. Returns a summary written to the inbox."""
+    today = date.today()
+    signals = _gather_review_signals(today)
+
+    # AI step — only if there's anything to act on
+    if signals.has_ai_relevant_work:
         parts = []
 
-        if items_with_notes:
+        if signals.items_with_notes:
             lines = []
-            for item, label in items_with_notes:
+            for item, label in signals.items_with_notes:
                 lines.append(_format_item(item, label))
-                for note in notes_by_target[item.id]:
+                for note in signals.notes_by_target[item.id]:
                     lines.append(_format_note(note))
             parts.append(
                 "## Completed items with follow-up notes\n"
@@ -230,9 +305,9 @@ async def run_nightly_review(agent) -> str:
                 "update_gm_note(is_active=False) once handled.\n\n" + "\n".join(lines)
             )
 
-        if done_but_flagged:
+        if signals.done_but_flagged:
             lines = []
-            for item, label in done_but_flagged:
+            for item, label in signals.done_but_flagged:
                 lines.append(_format_item(item, label))
                 lines.append(f"  user_review_text: {item.user_review_text!r}")
             parts.append(
@@ -248,10 +323,10 @@ async def run_nightly_review(agent) -> str:
                 + "\n".join(lines)
             )
 
-        if due_notes:
+        if signals.due_notes:
             lines = []
-            for note in due_notes:
-                item, type_label = unfinished_targets[note.target_id]
+            for note in signals.due_notes:
+                item, type_label = signals.unfinished_targets[note.target_id]
                 lines.append(_format_item(item, type_label))
                 lines.append(_format_note(note))
             parts.append(
@@ -267,8 +342,8 @@ async def run_nightly_review(agent) -> str:
                 "\n\n" + "\n".join(lines)
             )
 
-        if empty_containers:
-            lines = [_format_item(item, label) for item, label in empty_containers]
+        if signals.empty_containers:
+            lines = [_format_item(item, label) for item, label in signals.empty_containers]
             parts.append(
                 "## Empty containers\n"
                 "These quests/quest lines are active or tracked but have zero tasks/quests "
@@ -278,8 +353,8 @@ async def run_nightly_review(agent) -> str:
                 "leaves it alone until the user reviews it.\n\n" + "\n".join(lines)
             )
 
-        if stalled_containers:
-            lines = [_format_item(item, label) for item, label in stalled_containers]
+        if signals.stalled_containers:
+            lines = [_format_item(item, label) for item, label in signals.stalled_containers]
             parts.append(
                 "## Stalled containers (children finished, parent not updated)\n"
                 "These quests/quest lines are active or tracked, but every task/quest under "
@@ -290,8 +365,8 @@ async def run_nightly_review(agent) -> str:
                 "check leaves it alone until the user reviews it.\n\n" + "\n".join(lines)
             )
 
-        if items_missing_data:
-            lines = [_format_missing_data_item(item, label) for item, label in items_missing_data]
+        if signals.items_missing_data:
+            lines = [_format_missing_data_item(item, label) for item, label in signals.items_missing_data]
             parts.append(
                 "## Possible missing data\n"
                 "These active/tracked tasks are missing energy, or active quests are missing "
@@ -307,8 +382,8 @@ async def run_nightly_review(agent) -> str:
                 "check leaves it alone until the user reviews it.\n\n" + "\n".join(lines)
             )
 
-        if tracked_not_started:
-            lines = [_format_item(item, label) for item, label in tracked_not_started]
+        if signals.tracked_not_started:
+            lines = [_format_item(item, label) for item, label in signals.tracked_not_started]
             parts.append(
                 "## Tracked but not started\n"
                 "These items are tracked (top priority) but have a start_time still in the "
@@ -320,8 +395,8 @@ async def run_nightly_review(agent) -> str:
                 + "\n".join(lines)
             )
 
-        if orphaned_children:
-            lines = [_format_item(item, label) for item, label in orphaned_children]
+        if signals.orphaned_children:
+            lines = [_format_item(item, label) for item, label in signals.orphaned_children]
             parts.append(
                 "## Live children of an archived parent\n"
                 "These tasks/quests still have an open status, but their parent quest/quest "
@@ -333,8 +408,8 @@ async def run_nightly_review(agent) -> str:
                 "review queue, so flagging it wouldn't surface anything.\n\n" + "\n".join(lines)
             )
 
-        if overdue_unfinished:
-            lines = [_format_item(item, label) for item, label in overdue_unfinished]
+        if signals.overdue_unfinished:
+            lines = [_format_item(item, label) for item, label in signals.overdue_unfinished]
             parts.append(
                 "## Scheduled tasks overdue\n"
                 "These tasks have an end_time that passed before yesterday (2+ days ago) and are "
@@ -353,23 +428,25 @@ async def run_nightly_review(agent) -> str:
             "preamble — your text output will be saved to the inbox as the report."
         )
 
-        result = await agent.run(prompt, deps=ChatDeps(mode="nightly_review"))
+        result = await agent.run(
+            prompt, deps=ChatDeps(mode="nightly_review"), model_settings=CACHE_SETTINGS
+        )
         report = result.output
         AICallAccess.log("nightly_review", result)
     else:
         report = "Nothing required AI follow-up tonight."
 
-    # 5) Mark all originally-done items as evaluated (direct, regardless of AI)
-    for item, label in unevaluated:
+    # Mark all originally-done items as evaluated (direct, regardless of AI)
+    for item, label in signals.unevaluated:
         access = ACCESS_BY_LABEL[label]
         access.update(item.id, access.fields_model(status="evaluated"))
 
-    # 6) Ensure every unfinished item has an active "regularcheckin" GM note
+    # Ensure every unfinished item has an active "regularcheckin" GM note
     have_checkin = {
         n.target_id
         for n in GMNoteAccess.list(col(GMNote.note_type) == "regularcheckin")
     }
-    for item, _ in unfinished_targets.values():
+    for item, _ in signals.unfinished_targets.values():
         if item.id not in have_checkin:
             GMNoteAccess.create(
                 GMNoteFields(
@@ -388,11 +465,7 @@ async def run_nightly_review(agent) -> str:
                 )
             )
 
-    # 7) Post report to inbox
-    if resource_adjustments:
-        report += "\n\n## Resource adjustments\n" + "\n".join(
-            f"- {line}" for line in resource_adjustments
-        )
+    # Post report to inbox
     InboxAccess.create(InboxItemFields(text=f"# AI Review — {today}\n\n{report}"))
     response_cache.invalidate()
 

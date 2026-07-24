@@ -3,6 +3,8 @@ import type { Energy } from "./sidebar";
 import { useActiveActionables } from "../queries/actionables";
 import type { Task } from "../queries/actionables";
 import { useCompleteTask } from "../mutations/actionables";
+import { useTimeEvents } from "../queries/time-events";
+import type { TimeEvent } from "../queries/time-events";
 import { ActionableLeafRow, type RowButton } from "./actionable-row";
 import { ActionableEditModal, type EditTarget } from "./actionable-edit-modal";
 import { useRewardToast } from "./reward-toast";
@@ -42,32 +44,64 @@ function ScheduleRow({ task, onEdit }: { task: Task; onEdit: () => void }) {
   );
 }
 
+// TimeEvents aren't completable — no Finish/Edit buttons, just a read-only
+// window on the schedule. Its resource adjustment (if any) applies itself
+// automatically once start_time passes (time_engine, not the frontend).
+function TimeEventRow({ event }: { event: TimeEvent }) {
+  return (
+    <ActionableLeafRow
+      title={`${formatTime(event.startTime)}–${formatTime(event.endTime)}  ${event.title}`}
+      buttons={[]}
+      dimmed={isFuture(event.startTime) || hasEnded(event.endTime)}
+    />
+  );
+}
+
+type ScheduleEntry =
+  | { kind: "task"; startTime: string; task: Task }
+  | { kind: "time_event"; startTime: string; event: TimeEvent };
+
 export function SchedulePage({ energy }: { energy: Energy | null }) {
   const { data, error } = useActiveActionables();
+  const { data: timeEvents, error: timeEventsError } = useTimeEvents();
   const [editing, setEditing] = useState<EditTarget | null>(null);
 
   const tasks = (data?.tasks ?? [])
-    .filter((t) => t.startTime && t.endTime && isToday(t.startTime))
-    .sort((a, b) => new Date(a.startTime!).getTime() - new Date(b.startTime!).getTime());
+    .filter((t) => t.startTime && t.endTime && isToday(t.startTime));
+  const events = (timeEvents ?? [])
+    .filter((e) => isToday(e.startTime));
+
+  const entries: ScheduleEntry[] = [
+    ...tasks.map((task): ScheduleEntry => ({ kind: "task", startTime: task.startTime!, task })),
+    ...events.map((event): ScheduleEntry => ({ kind: "time_event", startTime: event.startTime, event })),
+  ].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
 
   function getContext() {
-    if (tasks.length === 0) return "[Today's schedule: nothing scheduled.]\n";
+    if (entries.length === 0) return "[Today's schedule: nothing scheduled.]\n";
     const lines = ["[Today's schedule:"];
-    for (const t of tasks) {
-      lines.push(`  ${formatTime(t.startTime!)}–${formatTime(t.endTime!)} "${t.title}" (${t.status})`);
+    for (const entry of entries) {
+      if (entry.kind === "task") {
+        const t = entry.task;
+        lines.push(`  ${formatTime(t.startTime!)}–${formatTime(t.endTime!)} "${t.title}" (${t.status})`);
+      } else {
+        const e = entry.event;
+        lines.push(`  ${formatTime(e.startTime)}–${formatTime(e.endTime)} "${e.title}" (time event)`);
+      }
     }
     lines.push("]");
     return lines.join("\n") + "\n";
   }
 
-  if (error) return <div className="text-[var(--c-danger)] text-sm">Error loading schedule!</div>;
-  if (!data) return <div className="text-[var(--c-text-dim)]">Loading…</div>;
+  if (error || timeEventsError) return <div className="text-[var(--c-danger)] text-sm">Error loading schedule!</div>;
+  if (!data || !timeEvents) return <div className="text-[var(--c-text-dim)]">Loading…</div>;
 
   return (
     <div>
-      {tasks.length === 0
+      {entries.length === 0
         ? <div className="text-[var(--c-text-dim)] text-sm">Nothing scheduled for today.</div>
-        : tasks.map((t) => <ScheduleRow key={t.id} task={t} onEdit={() => setEditing({ type: "task", item: t })} />)}
+        : entries.map((entry) => entry.kind === "task"
+          ? <ScheduleRow key={entry.task.id} task={entry.task} onEdit={() => setEditing({ type: "task", item: entry.task })} />
+          : <TimeEventRow key={entry.event.id} event={entry.event} />)}
 
       {editing && (
         <ActionableEditModal

@@ -2,12 +2,14 @@ import { useState } from "react";
 import type { Energy } from "./sidebar"
 import { ProgressPage } from "./progress-page"
 import { ActivityLogPage } from "./activity-log-page"
+import { TriggerEventsPage } from "./trigger-events-page"
 
-type SettingsTab = "progress" | "activity";
+type SettingsTab = "progress" | "activity" | "trigger-events";
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: "progress", label: "Progress" },
   { id: "activity", label: "Activity Log" },
+  { id: "trigger-events", label: "Trigger Events" },
 ];
 
 export function SettingsPage({ energy }: { energy: Energy | null }) {
@@ -38,7 +40,9 @@ export function SettingsPage({ energy }: { energy: Energy | null }) {
         ))}
       </div>
 
-      {tab === "progress" ? <ProgressPage energy={energy} /> : <ActivityLogPage />}
+      {tab === "progress" && <ProgressPage energy={energy} />}
+      {tab === "activity" && <ActivityLogPage />}
+      {tab === "trigger-events" && <TriggerEventsPage />}
     </div>
   );
 }

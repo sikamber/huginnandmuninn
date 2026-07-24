@@ -8,6 +8,7 @@ import { SettingsPage } from "./components/settings-page";
 import { TrackedTasks } from "./components/tracked-tasks";
 import { ContextTasks } from "./components/context-tasks";
 import { ResourceOverview } from "./components/resource-overview";
+import { TriggerEventsBox } from "./components/trigger-events-box";
 import { QuestLogPage } from "./components/quest-log-page";
 import { AvailableQuestsPage } from "./components/available-quests-page";
 import { SchedulePage } from "./components/schedule-page";
@@ -85,6 +86,7 @@ export default function App() {
             <div className="flex flex-col gap-4 p-4 lg:w-80 xl:w-140 lg:shrink-0">
               <TrackedTasks />
               <ContextTasks />
+              <TriggerEventsBox />
               <ResourceOverview />
             </div>
           )}

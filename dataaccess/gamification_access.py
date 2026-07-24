@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import date, datetime
+from datetime import datetime
 
 from sqlmodel import Session, col, select
 
@@ -65,39 +65,63 @@ class ResourceAccess(ItemAccess[Resource, ResourceFields]):
             return resource
 
     @classmethod
-    def apply_daily_regen(cls, today: date | None = None) -> list[str]:
-        """Apply automatic decay/replenishment for all days elapsed since each
-        resource's last adjustment. Same-day re-runs are no-ops; multi-day gaps
-        apply the full elapsed time. Returns human-readable adjustment lines."""
-        today = today or date.today()
+    def regen_due(cls, now: datetime | None = None) -> bool:
+        """Cheap, no-side-effect mirror of apply_regen's elapsed-time
+        condition — is there anything for it to actually do right now? With
+        continuous elapsed time this is true almost any time it's checked
+        (some time has always passed), which is intentional — apply_regen's
+        per-call adjustment is proportional to however much that is, so
+        checking it often just means smaller, more frequent updates instead
+        of one lump once a day."""
+        now = now or datetime.now()
+        return any(
+            resource.last_regen_at is None or now > resource.last_regen_at
+            for resource in cls.list()
+        )
+
+    @classmethod
+    def apply_regen(cls, now: datetime | None = None) -> list[str]:
+        """Apply automatic decay/replenishment for the elapsed wall-clock time
+        since each resource's last adjustment (fractional days, not whole
+        ones) — safe to call at any frequency; a five-minute gap applies a
+        five-minute-sized adjustment instead of waiting for a full day to
+        elapse. Returns human-readable adjustment lines."""
+        now = now or datetime.now()
         adjustments = []
         with Session(engine) as session:
             for resource in session.exec(select(Resource)).all():
                 if resource.last_regen_at is None:
                     # First sighting starts the clock — no retroactive regen.
-                    resource.last_regen_at = today
+                    resource.last_regen_at = now
                     session.add(resource)
                     continue
-                days = (today - resource.last_regen_at).days
-                if days <= 0:
+                elapsed_days = (now - resource.last_regen_at).total_seconds() / 86400
+                if elapsed_days <= 0:
                     continue
                 # Stamp even for mode "none" so enabling regen later doesn't
                 # back-apply the inactive period.
-                resource.last_regen_at = today
+                resource.last_regen_at = now
                 new = regen_amount(
                     resource.regen_mode,
                     resource.amount,
                     resource.regen_rate,
                     resource.default_amount,
-                    days,
+                    elapsed_days,
                     resource.maximum,
                 )
                 if new != resource.amount:
-                    adjustments.append(
-                        f"{resource.title}: {resource.amount:g} → {new:g}"
-                    )
+                    # Always store the precise value — even a sub-visible
+                    # sliver — so frequent checks accumulate correctly instead
+                    # of losing tiny amounts between calls. Only report it
+                    # when the rounded display value actually moved, so
+                    # checking every few minutes doesn't spam the log with
+                    # "7 → 7"-looking no-op lines.
+                    if f"{new:g}" != f"{resource.amount:g}":
+                        adjustments.append(
+                            f"{resource.title}: {resource.amount:g} → {new:g}"
+                        )
                     resource.amount = new
-                    resource.updated_at = datetime.now()
+                    resource.updated_at = now
                 session.add(resource)
             session.commit()
         return adjustments
@@ -161,6 +185,39 @@ class RewardAccess(ItemAccess[Reward, RewardFields]):
         return cls.list_for_target(target_id)
 
     @classmethod
+    def apply_delta(
+        cls,
+        session: Session,
+        skill_id: str | None,
+        resource_id: str | None,
+        amount: float,
+    ) -> dict | None:
+        """Apply a single skill-XP or resource-amount delta within an existing
+        session (no commit — caller owns the transaction). Returns a summary
+        dict, or None if the target skill/resource no longer exists. Shared
+        by the once-only grant path below and by repeatable-fire mechanisms
+        (e.g. TriggerEvent) that apply the same kind of delta on demand."""
+        if skill_id:
+            skill = session.get(Skill, skill_id)
+            if not skill:
+                return None
+            skill.xp += round(amount)
+            skill.updated_at = datetime.now()
+            session.add(skill)
+            return {"skill_id": skill_id, "amount": amount}
+        if resource_id:
+            resource = session.get(Resource, resource_id)
+            if not resource:
+                return None
+            # Negative amounts are costs; balances clamp to [0, maximum]
+            # (grants are unconditional — affordability is the GM's call).
+            resource.amount = min(max(resource.amount + amount, 0.0), resource.maximum)
+            resource.updated_at = datetime.now()
+            session.add(resource)
+            return {"resource_id": resource_id, "amount": amount}
+        return None
+
+    @classmethod
     def grant_for_target(cls, target_id: str) -> list[Reward]:
         """Grant all ungranted rewards of a target. Idempotent: granted rewards
         carry a granted_at stamp and are never applied again."""
@@ -172,22 +229,9 @@ class RewardAccess(ItemAccess[Reward, RewardFields]):
                 .where(col(Reward.granted_at).is_(None))
             ).all()
             for reward in pending:
-                if reward.skill_id:
-                    skill = session.get(Skill, reward.skill_id)
-                    if not skill:
-                        continue
-                    skill.xp += round(reward.amount)
-                    skill.updated_at = datetime.now()
-                    session.add(skill)
-                elif reward.resource_id:
-                    resource = session.get(Resource, reward.resource_id)
-                    if not resource:
-                        continue
-                    # Negative amounts are costs; balances clamp to [0, maximum]
-                    # (grants are unconditional — affordability is the GM's call).
-                    resource.amount = min(max(resource.amount + reward.amount, 0.0), resource.maximum)
-                    resource.updated_at = datetime.now()
-                    session.add(resource)
+                applied = cls.apply_delta(session, reward.skill_id, reward.resource_id, reward.amount)
+                if applied is None:
+                    continue
                 reward.granted_at = datetime.now()
                 session.add(reward)
                 granted.append(reward)
