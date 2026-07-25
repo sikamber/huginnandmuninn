@@ -58,7 +58,7 @@ export default function Sidebar({ mode, onModeChange, energy, onToggleEnergy, op
       )}
       <aside
         className={`fixed inset-y-0 left-0 z-40 w-64 transform transition-transform duration-200 ease-out
-          lg:static lg:z-auto lg:w-56 lg:translate-x-0 lg:transition-none
+          lg:sticky lg:top-0 lg:h-screen lg:z-auto lg:w-56 lg:translate-x-0 lg:transition-none
           ${open ? "translate-x-0" : "-translate-x-full"}
           shrink-0 bg-[var(--c-bg-panel)] border-r border-[var(--c-border)] p-4 flex flex-col gap-1 overflow-y-auto`}
       >

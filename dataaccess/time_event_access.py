@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlmodel import Session, col, select
 
@@ -12,6 +12,23 @@ from models import TimeEvent, TimeEventFields
 class TimeEventAccess(ItemAccess[TimeEvent, TimeEventFields]):
     db_model = TimeEvent
     fields_model = TimeEventFields
+
+    @classmethod
+    def list(cls, *filters, include_archived: bool = False) -> list[TimeEvent]:
+        if not include_archived:
+            filters = (*filters, col(cls.db_model.archived).is_(False))
+        return super().list(*filters)
+
+    @classmethod
+    def list_due_for_auto_archive(cls, today: date | None = None) -> list[TimeEvent]:
+        """auto_archive=True events (archived ones already excluded by the
+        default list() filter) whose end_time falls on a previous day."""
+        today = today or date.today()
+        return [
+            event
+            for event in cls.list(col(cls.db_model.auto_archive).is_(True))
+            if event.end_time is not None and event.end_time.date() < today
+        ]
 
     @classmethod
     def list_due(cls) -> list[TimeEvent]:
@@ -34,6 +51,7 @@ class TimeEventAccess(ItemAccess[TimeEvent, TimeEventFields]):
                 select(TimeEvent)
                 .where(col(TimeEvent.start_time) <= datetime.now())
                 .where(col(TimeEvent.triggered_at).is_(None))
+                .where(col(TimeEvent.archived).is_(False))
             ).all()
             for event in due:
                 if event.resource_id and event.resource_amount:

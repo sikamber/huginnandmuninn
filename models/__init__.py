@@ -28,3 +28,13 @@ from .gamification import (
 from .time_event import TimeEventFields as TimeEventFields, TimeEvent as TimeEvent
 from .trigger_event import TriggerEventFields as TriggerEventFields, TriggerEvent as TriggerEvent
 from .trigger_reward import TriggerRewardFields as TriggerRewardFields, TriggerReward as TriggerReward
+from .recurring_task_template import (
+    RecurringTaskTemplateFields as RecurringTaskTemplateFields,
+    RecurringTaskTemplate as RecurringTaskTemplate,
+    ThresholdOperator as ThresholdOperator,
+)
+from .recreate_rule import RecreateRuleFields as RecreateRuleFields, RecreateRule as RecreateRule
+from .recurring_time_event_template import (
+    RecurringTimeEventTemplateFields as RecurringTimeEventTemplateFields,
+    RecurringTimeEventTemplate as RecurringTimeEventTemplate,
+)

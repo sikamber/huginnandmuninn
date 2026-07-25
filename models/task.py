@@ -24,6 +24,13 @@ class TaskFields(ActionableFields):
         description="When this timed task ends. Only meaningful set together with "
         "start_time — together they mark the task as a scheduled event on the daily schedule.",
     )
+    auto_archive: bool = Field(
+        default=False,
+        description="Archive this task once its scheduled window (end_time, or start_time "
+        "if no end_time) has fully passed, whether done or not. Off by default so ordinary "
+        "tasks keep their normal recent-completion visibility — only meant for disposable, "
+        "recurring-template-generated instances.",
+    )
 
 
 class Task(TaskFields, table=True):

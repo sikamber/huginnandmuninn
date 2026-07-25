@@ -14,3 +14,8 @@ from .gamification_access import (
 )
 from .time_event_access import TimeEventAccess as TimeEventAccess
 from .trigger_event_access import TriggerEventAccess as TriggerEventAccess
+from .recurring_task_template_access import RecurringTaskTemplateAccess as RecurringTaskTemplateAccess
+from .recreate_rule_access import RecreateRuleAccess as RecreateRuleAccess
+from .recurring_time_event_template_access import (
+    RecurringTimeEventTemplateAccess as RecurringTimeEventTemplateAccess,
+)

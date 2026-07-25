@@ -24,6 +24,15 @@ class TimeEventFields(ItemFields):
         default=None,
         description="Set once the resource delta has been applied — never re-applied after that.",
     )
+    archived: bool = Field(
+        default=False,
+        description="Hides the item from default views without deleting it",
+    )
+    auto_archive: bool = Field(
+        default=False,
+        description="Archive this event once its end_time has fully passed. Off by default "
+        "for one-off manually-created events — only recurring-template-generated instances set it.",
+    )
 
 
 class TimeEvent(TimeEventFields, table=True):

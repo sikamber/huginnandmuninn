@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import json
 import logging
 import os
@@ -60,6 +60,10 @@ from models import (
     TimeEventFields,
     TriggerEventFields,
     TriggerRewardFields,
+    RecurringTaskTemplateFields,
+    ThresholdOperator,
+    RecreateRuleFields,
+    RecurringTimeEventTemplateFields,
 )
 from dataaccess import (
     TaskAccess,
@@ -76,6 +80,9 @@ from dataaccess import (
     RewardAccess,
     TimeEventAccess,
     TriggerEventAccess,
+    RecurringTaskTemplateAccess,
+    RecreateRuleAccess,
+    RecurringTimeEventTemplateAccess,
 )
 import time_engine
 from review import get_all_review_items, get_next_review_item_formatted
@@ -90,9 +97,17 @@ from review import get_all_review_items, get_next_review_item_formatted
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     create_tables()
-    time_engine.register(time_engine.NightlyReviewHandler(agent))
+    # Deterministic handlers first, so NightlyReviewHandler's radar/note scan
+    # (registered last) sees post-cleanup state — see time_engine.py's module
+    # docstring for why this ordering matters.
+    time_engine.register(time_engine.AutoArchiveHandler())
+    time_engine.register(time_engine.DailyTaskRegenHandler())
+    time_engine.register(time_engine.DailyTimeEventRegenHandler())
+    time_engine.register(time_engine.RecreateRuleHandler())
+    time_engine.register(time_engine.OverduePenaltyHandler())
     time_engine.register(time_engine.ResourceRegenHandler())
     time_engine.register(time_engine.TimeEventTriggerHandler())
+    time_engine.register(time_engine.NightlyReviewHandler(agent))
     # scheduler.add_job(_ai_review_job, "cron", hour=2, minute=0)
     # scheduler.start()
     yield
@@ -251,8 +266,16 @@ def dynamic_prompt() -> str:
 # --- Helpers ---
 
 
-def _patch(fields_model, **kwargs):
-    return fields_model(**{k: v for k, v in kwargs.items() if v is not None})
+def _patch(fields_model, clear: set[str] = frozenset(), **kwargs):
+    """Build a partial-update Fields model. Kwargs left at their None default
+    mean "unchanged" and are dropped (so callers don't have to know which
+    fields the caller wants to touch). `clear` names fields to explicitly set
+    to None instead — e.g. clear={"start_time"} to null out a field the
+    caller can't otherwise distinguish from "not sent"."""
+    fields = {k: v for k, v in kwargs.items() if v is not None}
+    for name in clear:
+        fields[name] = None
+    return fields_model(**fields)
 
 
 _ACCESS_BY_TYPE = {
@@ -274,6 +297,23 @@ class RewardSpec(BaseModel):
     amount: float
 
 
+class TaskSpec(BaseModel):
+    """One task in a create_tasks bulk call — same fields as create_task."""
+
+    title: str
+    text: str | None = None
+    quest_id: str | None = None
+    status: StatusType = "active"
+    deadline: datetime | None = None
+    start_time: datetime | None = None
+    end_time: datetime | None = None
+    energy: LevelType | None = None
+    size: int | None = None
+    context_tags: list[str] | None = None
+    rewards: list[RewardSpec] | None = None
+    recreate_after_days: int | None = None
+
+
 def _set_rewards(target_id: str, rewards: list[RewardSpec]) -> list[dict]:
     granted = RewardAccess.set_for_target(
         target_id,
@@ -289,26 +329,22 @@ def _set_rewards(target_id: str, rewards: list[RewardSpec]) -> list[dict]:
     return compact_list(granted)
 
 
-# --- Task tools ---
-
-
-@agent.tool_plain
-async def create_task(
+def _create_single_task(
     title: str,
-    text: str | None = None,
-    quest_id: str | None = None,
-    status: StatusType = "active",
-    deadline: datetime | None = None,
-    start_time: datetime | None = None,
-    end_time: datetime | None = None,
-    energy: LevelType | None = None,
-    size: int | None = None,
-    context_tags: list[str] | None = None,
-    rewards: list[RewardSpec] | None = None,
+    text: str | None,
+    quest_id: str | None,
+    status: StatusType,
+    deadline: datetime | None,
+    start_time: datetime | None,
+    end_time: datetime | None,
+    energy: LevelType | None,
+    size: int | None,
+    context_tags: list[str] | None,
+    rewards: list[RewardSpec] | None,
+    recreate_after_days: int | None,
 ) -> dict:
-    """Create a single action. Tasks belong to quests (quest_id), never directly to quest lines.
-    rewards (if any) are granted automatically once the task is marked done."""
-    response_cache.invalidate()
+    """Shared by create_task (tool + REST) and the bulk create_tasks tool —
+    create one task, attach rewards, and set up a recreate rule if requested."""
     result = compact(
         TaskAccess.create(
             TaskFields(
@@ -330,7 +366,74 @@ async def create_task(
             result["rewards"] = _set_rewards(result["id"], rewards)
         except ValueError as e:
             result["rewards_error"] = f"Task created, but rewards were rejected: {e}"
+    if recreate_after_days is not None:
+        first_reward = rewards[0] if rewards else None
+        RecreateRuleAccess.create(
+            RecreateRuleFields(
+                task_id=result["id"],
+                new_title=title,
+                new_text=text or "",
+                quest_id=quest_id,
+                offset_days=recreate_after_days,
+                energy=energy,
+                context_tags=context_tags,
+                reward_resource_id=first_reward.resource_id if first_reward else None,
+                reward_skill_id=first_reward.skill_id if first_reward else None,
+                reward_amount=first_reward.amount if first_reward else None,
+            )
+        )
     return result
+
+
+# --- Task tools ---
+
+
+@agent.tool_plain
+async def create_task(
+    title: str,
+    text: str | None = None,
+    quest_id: str | None = None,
+    status: StatusType = "active",
+    deadline: datetime | None = None,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+    energy: LevelType | None = None,
+    size: int | None = None,
+    context_tags: list[str] | None = None,
+    rewards: list[RewardSpec] | None = None,
+    recreate_after_days: int | None = None,
+) -> dict:
+    """Create a single action. Tasks belong to quests (quest_id), never directly to quest lines.
+    rewards (if any) are granted automatically once the task is marked done.
+    recreate_after_days (optional): for tasks that repeat on completion rather than on a
+    fixed schedule (e.g. "cut beard every ~week") — once marked done, the time engine
+    automatically creates the next occurrence that many days later with the same
+    title/text/quest/energy/context_tags and (at most) the first entry in rewards.
+    No AI call needed for the recreation itself. For daily-schedule-driven recurrence
+    instead (a fixed routine every day/weekday/weekend), use
+    create_recurring_task_template rather than this."""
+    response_cache.invalidate()
+    return _create_single_task(
+        title, text, quest_id, status, deadline, start_time, end_time,
+        energy, size, context_tags, rewards, recreate_after_days,
+    )
+
+
+@agent.tool_plain
+async def create_tasks(tasks: list[TaskSpec]) -> list[dict]:
+    """Create multiple tasks in one call — use this instead of calling create_task
+    repeatedly when creating several at once (e.g. a day's worth of routine tasks).
+    One bulk call costs far less output than many separate create_task calls. Same
+    fields as create_task, per item."""
+    response_cache.invalidate()
+    return [
+        _create_single_task(
+            spec.title, spec.text, spec.quest_id, spec.status, spec.deadline,
+            spec.start_time, spec.end_time, spec.energy, spec.size,
+            spec.context_tags, spec.rewards, spec.recreate_after_days,
+        )
+        for spec in tasks
+    ]
 
 
 @agent.tool_plain
@@ -903,8 +1006,11 @@ async def update_time_event(
     text: str | None = None,
     resource_id: str | None = None,
     resource_amount: float | None = None,
+    archived: bool | None = None,
+    auto_archive: bool | None = None,
 ) -> dict | None:
-    """Update a time event's schedule window or resource adjustment."""
+    """Update a time event's schedule window or resource adjustment, or set
+    archived=True to hide it without deleting it."""
     response_cache.invalidate()
     result = TimeEventAccess.update(
         time_event_id,
@@ -916,15 +1022,17 @@ async def update_time_event(
             text=text,
             resource_id=resource_id,
             resource_amount=resource_amount,
+            archived=archived,
+            auto_archive=auto_archive,
         ),
     )
     return compact(result) if result else None
 
 
 @agent.tool_plain
-async def list_time_events() -> list[dict]:
-    """List all time events."""
-    return compact_list(TimeEventAccess.list())
+async def list_time_events(include_archived: bool = False) -> list[dict]:
+    """List time events. By default archived ones are excluded."""
+    return compact_list(TimeEventAccess.list(include_archived=include_archived))
 
 
 @agent.tool_plain
@@ -932,6 +1040,116 @@ async def get_time_event(time_event_id: str) -> dict | None:
     """Fetch a single time event by id."""
     event = TimeEventAccess.get(time_event_id)
     return compact(event) if event else None
+
+
+# --- Recurring time event template tools ---
+# Generates a fresh TimeEvent every day (weekday/weekend aware) via the time
+# engine, no AI call needed — use for schedule-populating routines like
+# "sleep 23:00-07:00" instead of creating each night's occurrence manually.
+
+
+@agent.tool_plain
+async def create_recurring_time_event_template(
+    title: str,
+    start_time_of_day: time,
+    end_time_of_day: time,
+    text: str | None = None,
+    active: bool = True,
+    active_weekdays: bool = True,
+    active_weekends: bool = True,
+    weekend_start_time_of_day: time | None = None,
+    weekend_end_time_of_day: time | None = None,
+    resource_id: str | None = None,
+    resource_amount: float | None = None,
+    threshold_resource_id: str | None = None,
+    threshold_operator: ThresholdOperator | None = None,
+    threshold_value: float | None = None,
+) -> dict:
+    """Create a recurring time event template. start_time_of_day/end_time_of_day
+    apply every day unless weekend_start_time_of_day/weekend_end_time_of_day are
+    also set, which then override on weekends only. If end_time_of_day is at or
+    before start_time_of_day, the generated event is treated as overnight and
+    ends the next calendar day (e.g. 23:00 -> 07:00 for a sleep block).
+    threshold_* fields (all optional): only generate today's event if
+    threshold_resource_id's current amount satisfies threshold_operator ('gte'
+    or 'lt') threshold_value."""
+    response_cache.invalidate()
+    return compact(
+        RecurringTimeEventTemplateAccess.create(
+            RecurringTimeEventTemplateFields(
+                title=title,
+                text=text or "",
+                active=active,
+                active_weekdays=active_weekdays,
+                active_weekends=active_weekends,
+                start_time_of_day=start_time_of_day,
+                end_time_of_day=end_time_of_day,
+                weekend_start_time_of_day=weekend_start_time_of_day,
+                weekend_end_time_of_day=weekend_end_time_of_day,
+                resource_id=resource_id,
+                resource_amount=resource_amount,
+                threshold_resource_id=threshold_resource_id,
+                threshold_operator=threshold_operator,
+                threshold_value=threshold_value,
+            )
+        )
+    )
+
+
+@agent.tool_plain
+async def update_recurring_time_event_template(
+    template_id: str,
+    title: str | None = None,
+    text: str | None = None,
+    active: bool | None = None,
+    active_weekdays: bool | None = None,
+    active_weekends: bool | None = None,
+    start_time_of_day: time | None = None,
+    end_time_of_day: time | None = None,
+    weekend_start_time_of_day: time | None = None,
+    weekend_end_time_of_day: time | None = None,
+    resource_id: str | None = None,
+    resource_amount: float | None = None,
+    threshold_resource_id: str | None = None,
+    threshold_operator: ThresholdOperator | None = None,
+    threshold_value: float | None = None,
+) -> dict | None:
+    """Update a recurring time event template, or set active=False to pause it."""
+    response_cache.invalidate()
+    result = RecurringTimeEventTemplateAccess.update(
+        template_id,
+        _patch(
+            RecurringTimeEventTemplateFields,
+            title=title,
+            text=text,
+            active=active,
+            active_weekdays=active_weekdays,
+            active_weekends=active_weekends,
+            start_time_of_day=start_time_of_day,
+            end_time_of_day=end_time_of_day,
+            weekend_start_time_of_day=weekend_start_time_of_day,
+            weekend_end_time_of_day=weekend_end_time_of_day,
+            resource_id=resource_id,
+            resource_amount=resource_amount,
+            threshold_resource_id=threshold_resource_id,
+            threshold_operator=threshold_operator,
+            threshold_value=threshold_value,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_recurring_time_event_templates(active: bool | None = None) -> list[dict]:
+    """List recurring time event templates."""
+    return compact_list(RecurringTimeEventTemplateAccess.list(active=active))
+
+
+@agent.tool_plain
+async def get_recurring_time_event_template(template_id: str) -> dict | None:
+    """Fetch a single recurring time event template by id."""
+    template = RecurringTimeEventTemplateAccess.get(template_id)
+    return compact(template) if template else None
 
 
 # --- Trigger event tools ---
@@ -1029,6 +1247,235 @@ async def fire_trigger_event(trigger_event_id: str) -> list[dict]:
     Safe to call repeatedly — trigger events are not completed, they're just fired."""
     response_cache.invalidate()
     return TriggerEventAccess.fire(trigger_event_id)
+
+
+# --- Recurring task template tools ---
+# A template generates a fresh task every day (weekday/weekend aware) via the
+# time engine, with no AI call needed — use for Base-Maintenance-style standing
+# daily routines instead of re-deriving the same schedule every night.
+
+
+@agent.tool_plain
+async def create_recurring_task_template(
+    title: str,
+    quest_id: str,
+    text: str | None = None,
+    active: bool = True,
+    active_weekdays: bool = True,
+    active_weekends: bool = True,
+    start_time_of_day: time | None = None,
+    end_time_of_day: time | None = None,
+    weekend_start_time_of_day: time | None = None,
+    weekend_end_time_of_day: time | None = None,
+    energy: LevelType | None = None,
+    context_tags: list[str] | None = None,
+    reward_resource_id: str | None = None,
+    reward_skill_id: str | None = None,
+    reward_amount: float | None = None,
+    threshold_resource_id: str | None = None,
+    threshold_operator: ThresholdOperator | None = None,
+    threshold_value: float | None = None,
+) -> dict:
+    """Create a recurring daily task template. start_time_of_day/end_time_of_day
+    apply every day unless weekend_start_time_of_day/weekend_end_time_of_day are
+    also set, which then override on weekends only. threshold_* fields (all
+    optional): only generate today's task if threshold_resource_id's current
+    amount satisfies threshold_operator ('gte' or 'lt') threshold_value — create
+    two templates with complementary thresholds to express an if/else (e.g. one
+    task when a resource is low, a different one when it's high)."""
+    response_cache.invalidate()
+    return compact(
+        RecurringTaskTemplateAccess.create(
+            RecurringTaskTemplateFields(
+                title=title,
+                text=text or "",
+                quest_id=quest_id,
+                active=active,
+                active_weekdays=active_weekdays,
+                active_weekends=active_weekends,
+                start_time_of_day=start_time_of_day,
+                end_time_of_day=end_time_of_day,
+                weekend_start_time_of_day=weekend_start_time_of_day,
+                weekend_end_time_of_day=weekend_end_time_of_day,
+                energy=energy,
+                context_tags=context_tags,
+                reward_resource_id=reward_resource_id,
+                reward_skill_id=reward_skill_id,
+                reward_amount=reward_amount,
+                threshold_resource_id=threshold_resource_id,
+                threshold_operator=threshold_operator,
+                threshold_value=threshold_value,
+            )
+        )
+    )
+
+
+@agent.tool_plain
+async def update_recurring_task_template(
+    template_id: str,
+    title: str | None = None,
+    text: str | None = None,
+    quest_id: str | None = None,
+    active: bool | None = None,
+    active_weekdays: bool | None = None,
+    active_weekends: bool | None = None,
+    start_time_of_day: time | None = None,
+    end_time_of_day: time | None = None,
+    weekend_start_time_of_day: time | None = None,
+    weekend_end_time_of_day: time | None = None,
+    energy: LevelType | None = None,
+    context_tags: list[str] | None = None,
+    reward_resource_id: str | None = None,
+    reward_skill_id: str | None = None,
+    reward_amount: float | None = None,
+    threshold_resource_id: str | None = None,
+    threshold_operator: ThresholdOperator | None = None,
+    threshold_value: float | None = None,
+    clear_schedule: bool = False,
+) -> dict | None:
+    """Update a recurring task template, or set active=False to pause it.
+    clear_schedule=True removes start_time_of_day/end_time_of_day entirely
+    (both together — an end_time without a start_time isn't meaningful) so
+    generated tasks stop showing up on the daily schedule, without needing to
+    deactivate the template."""
+    response_cache.invalidate()
+    result = RecurringTaskTemplateAccess.update(
+        template_id,
+        _patch(
+            RecurringTaskTemplateFields,
+            clear={"start_time_of_day", "end_time_of_day"} if clear_schedule else set(),
+            title=title,
+            text=text,
+            quest_id=quest_id,
+            active=active,
+            active_weekdays=active_weekdays,
+            active_weekends=active_weekends,
+            start_time_of_day=start_time_of_day,
+            end_time_of_day=end_time_of_day,
+            weekend_start_time_of_day=weekend_start_time_of_day,
+            weekend_end_time_of_day=weekend_end_time_of_day,
+            energy=energy,
+            context_tags=context_tags,
+            reward_resource_id=reward_resource_id,
+            reward_skill_id=reward_skill_id,
+            reward_amount=reward_amount,
+            threshold_resource_id=threshold_resource_id,
+            threshold_operator=threshold_operator,
+            threshold_value=threshold_value,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_recurring_task_templates(active: bool | None = None) -> list[dict]:
+    """List recurring task templates."""
+    return compact_list(RecurringTaskTemplateAccess.list(active=active))
+
+
+@agent.tool_plain
+async def get_recurring_task_template(template_id: str) -> dict | None:
+    """Fetch a single recurring task template by id."""
+    template = RecurringTaskTemplateAccess.get(template_id)
+    return compact(template) if template else None
+
+
+# --- Recreate-rule tools ---
+# A recreate rule fires once its watched task is marked done, creating the
+# next occurrence some number of days later (for tasks that repeat on
+# completion rather than on a fixed calendar schedule) — no AI call needed.
+# Simpler cases can be set up directly via create_task's recreate_after_days.
+
+
+@agent.tool_plain
+async def create_recreate_rule(
+    task_id: str,
+    new_title: str,
+    offset_days: int,
+    new_text: str | None = None,
+    quest_id: str | None = None,
+    energy: LevelType | None = None,
+    context_tags: list[str] | None = None,
+    reward_resource_id: str | None = None,
+    reward_skill_id: str | None = None,
+    reward_amount: float | None = None,
+    overdue_penalty_resource_id: str | None = None,
+    overdue_penalty_rate: float | None = None,
+) -> dict:
+    """Attach a recreate-on-completion rule to an existing task. overdue_penalty_*
+    (optional): while task_id's task is still active past its start_time, drain
+    overdue_penalty_resource_id by overdue_penalty_rate per day, continuously."""
+    response_cache.invalidate()
+    return compact(
+        RecreateRuleAccess.create(
+            RecreateRuleFields(
+                task_id=task_id,
+                new_title=new_title,
+                new_text=new_text or "",
+                quest_id=quest_id,
+                offset_days=offset_days,
+                energy=energy,
+                context_tags=context_tags,
+                reward_resource_id=reward_resource_id,
+                reward_skill_id=reward_skill_id,
+                reward_amount=reward_amount,
+                overdue_penalty_resource_id=overdue_penalty_resource_id,
+                overdue_penalty_rate=overdue_penalty_rate,
+            )
+        )
+    )
+
+
+@agent.tool_plain
+async def update_recreate_rule(
+    rule_id: str,
+    new_title: str | None = None,
+    new_text: str | None = None,
+    quest_id: str | None = None,
+    offset_days: int | None = None,
+    energy: LevelType | None = None,
+    context_tags: list[str] | None = None,
+    reward_resource_id: str | None = None,
+    reward_skill_id: str | None = None,
+    reward_amount: float | None = None,
+    active: bool | None = None,
+    overdue_penalty_resource_id: str | None = None,
+    overdue_penalty_rate: float | None = None,
+) -> dict | None:
+    """Update a recreate rule, or set active=False to stop it from firing."""
+    response_cache.invalidate()
+    result = RecreateRuleAccess.update(
+        rule_id,
+        _patch(
+            RecreateRuleFields,
+            new_title=new_title,
+            new_text=new_text,
+            quest_id=quest_id,
+            offset_days=offset_days,
+            energy=energy,
+            context_tags=context_tags,
+            reward_resource_id=reward_resource_id,
+            reward_skill_id=reward_skill_id,
+            reward_amount=reward_amount,
+            active=active,
+            overdue_penalty_resource_id=overdue_penalty_resource_id,
+            overdue_penalty_rate=overdue_penalty_rate,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_recreate_rules(active: bool | None = None) -> list[dict]:
+    """List recreate-on-completion rules."""
+    return compact_list(RecreateRuleAccess.list(active=active))
+
+
+@agent.tool_plain
+async def get_recreate_rule(rule_id: str) -> dict | None:
+    """Fetch a single recreate rule by id."""
+    rule = RecreateRuleAccess.get(rule_id)
+    return compact(rule) if rule else None
 
 
 # --- Review tools ---
@@ -1461,6 +1908,7 @@ class TaskRequest(BaseModel):
     size: int | None = None
     context_tags: list[str] | None = None
     rewards: list[RewardSpec] | None = None
+    recreate_after_days: int | None = None
 
 
 class TaskPatchRequest(BaseModel):
@@ -1507,28 +1955,25 @@ async def get_task_endpoint(task_id: str) -> dict:
 @app.post("/tasks")
 async def create_task_endpoint(request: TaskRequest) -> dict:
     response_cache.invalidate()
-    result = compact(
-        TaskAccess.create(
-            TaskFields(
-                title=request.title,
-                text=request.text,
-                quest_id=request.quest_id,
-                status=request.status,
-                deadline=request.deadline,
-                start_time=request.start_time,
-                end_time=request.end_time,
-                energy=request.energy,
-                size=request.size,
-                context_tags=request.context_tags,
-            )
-        )
+    return _create_single_task(
+        request.title, request.text, request.quest_id, request.status,
+        request.deadline, request.start_time, request.end_time, request.energy,
+        request.size, request.context_tags, request.rewards, request.recreate_after_days,
     )
-    if request.rewards:
-        try:
-            result["rewards"] = _set_rewards(result["id"], request.rewards)
-        except ValueError as e:
-            result["rewards_error"] = f"Task created, but rewards were rejected: {e}"
-    return result
+
+
+@app.post("/tasks/bulk")
+async def create_tasks_endpoint(request: list[TaskSpec]) -> list[dict]:
+    """Create multiple tasks in one call — REST counterpart of the create_tasks tool."""
+    response_cache.invalidate()
+    return [
+        _create_single_task(
+            spec.title, spec.text, spec.quest_id, spec.status, spec.deadline,
+            spec.start_time, spec.end_time, spec.energy, spec.size,
+            spec.context_tags, spec.rewards, spec.recreate_after_days,
+        )
+        for spec in request
+    ]
 
 
 @app.patch("/tasks/{task_id}")
@@ -2165,11 +2610,15 @@ class TimeEventPatchRequest(BaseModel):
     text: str | None = None
     resource_id: str | None = None
     resource_amount: float | None = None
+    archived: bool | None = None
+    auto_archive: bool | None = None
 
 
 @app.get("/time-events")
-async def time_events_data() -> dict:
-    return {"time_events": compact_list(TimeEventAccess.list())}
+async def time_events_data(include_archived: bool = False) -> dict:
+    return {
+        "time_events": compact_list(TimeEventAccess.list(include_archived=include_archived))
+    }
 
 
 @app.get("/time-events/{time_event_id}")
@@ -2212,10 +2661,123 @@ async def update_time_event_endpoint(
             text=request.text,
             resource_id=request.resource_id,
             resource_amount=request.resource_amount,
+            archived=request.archived,
+            auto_archive=request.auto_archive,
         ),
     )
     if not result:
         raise HTTPException(status_code=404, detail="Time event not found")
+    return compact(result)
+
+
+# --- Recurring time event templates ---
+
+
+class RecurringTimeEventTemplateRequest(BaseModel):
+    title: str
+    start_time_of_day: time
+    end_time_of_day: time
+    text: str = ""
+    active: bool = True
+    active_weekdays: bool = True
+    active_weekends: bool = True
+    weekend_start_time_of_day: time | None = None
+    weekend_end_time_of_day: time | None = None
+    resource_id: str | None = None
+    resource_amount: float | None = None
+    threshold_resource_id: str | None = None
+    threshold_operator: ThresholdOperator | None = None
+    threshold_value: float | None = None
+
+
+class RecurringTimeEventTemplatePatchRequest(BaseModel):
+    title: str | None = None
+    text: str | None = None
+    active: bool | None = None
+    active_weekdays: bool | None = None
+    active_weekends: bool | None = None
+    start_time_of_day: time | None = None
+    end_time_of_day: time | None = None
+    weekend_start_time_of_day: time | None = None
+    weekend_end_time_of_day: time | None = None
+    resource_id: str | None = None
+    resource_amount: float | None = None
+    threshold_resource_id: str | None = None
+    threshold_operator: ThresholdOperator | None = None
+    threshold_value: float | None = None
+
+
+@app.get("/recurring-time-event-templates")
+async def recurring_time_event_templates_data(active: bool | None = None) -> dict:
+    return {
+        "recurring_time_event_templates": compact_list(
+            RecurringTimeEventTemplateAccess.list(active=active)
+        )
+    }
+
+
+@app.get("/recurring-time-event-templates/{template_id}")
+async def get_recurring_time_event_template_endpoint(template_id: str) -> dict:
+    template = RecurringTimeEventTemplateAccess.get(template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Recurring time event template not found")
+    return compact(template)
+
+
+@app.post("/recurring-time-event-templates")
+async def create_recurring_time_event_template_endpoint(
+    request: RecurringTimeEventTemplateRequest,
+) -> dict:
+    response_cache.invalidate()
+    return compact(
+        RecurringTimeEventTemplateAccess.create(
+            RecurringTimeEventTemplateFields(
+                title=request.title,
+                text=request.text,
+                active=request.active,
+                active_weekdays=request.active_weekdays,
+                active_weekends=request.active_weekends,
+                start_time_of_day=request.start_time_of_day,
+                end_time_of_day=request.end_time_of_day,
+                weekend_start_time_of_day=request.weekend_start_time_of_day,
+                weekend_end_time_of_day=request.weekend_end_time_of_day,
+                resource_id=request.resource_id,
+                resource_amount=request.resource_amount,
+                threshold_resource_id=request.threshold_resource_id,
+                threshold_operator=request.threshold_operator,
+                threshold_value=request.threshold_value,
+            )
+        )
+    )
+
+
+@app.patch("/recurring-time-event-templates/{template_id}")
+async def update_recurring_time_event_template_endpoint(
+    template_id: str, request: RecurringTimeEventTemplatePatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = RecurringTimeEventTemplateAccess.update(
+        template_id,
+        _patch(
+            RecurringTimeEventTemplateFields,
+            title=request.title,
+            text=request.text,
+            active=request.active,
+            active_weekdays=request.active_weekdays,
+            active_weekends=request.active_weekends,
+            start_time_of_day=request.start_time_of_day,
+            end_time_of_day=request.end_time_of_day,
+            weekend_start_time_of_day=request.weekend_start_time_of_day,
+            weekend_end_time_of_day=request.weekend_end_time_of_day,
+            resource_id=request.resource_id,
+            resource_amount=request.resource_amount,
+            threshold_resource_id=request.threshold_resource_id,
+            threshold_operator=request.threshold_operator,
+            threshold_value=request.threshold_value,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Recurring time event template not found")
     return compact(result)
 
 
@@ -2323,6 +2885,232 @@ async def fire_trigger_event_endpoint(trigger_event_id: str) -> dict:
         raise HTTPException(status_code=404, detail="Trigger event not found")
     response_cache.invalidate()
     return {"applied": TriggerEventAccess.fire(trigger_event_id)}
+
+
+# --- Recurring task templates ---
+
+
+class RecurringTaskTemplateRequest(BaseModel):
+    title: str
+    quest_id: str
+    text: str = ""
+    active: bool = True
+    active_weekdays: bool = True
+    active_weekends: bool = True
+    start_time_of_day: time | None = None
+    end_time_of_day: time | None = None
+    weekend_start_time_of_day: time | None = None
+    weekend_end_time_of_day: time | None = None
+    energy: LevelType | None = None
+    context_tags: list[str] | None = None
+    reward_resource_id: str | None = None
+    reward_skill_id: str | None = None
+    reward_amount: float | None = None
+    threshold_resource_id: str | None = None
+    threshold_operator: ThresholdOperator | None = None
+    threshold_value: float | None = None
+
+
+class RecurringTaskTemplatePatchRequest(BaseModel):
+    title: str | None = None
+    quest_id: str | None = None
+    text: str | None = None
+    active: bool | None = None
+    active_weekdays: bool | None = None
+    active_weekends: bool | None = None
+    start_time_of_day: time | None = None
+    end_time_of_day: time | None = None
+    weekend_start_time_of_day: time | None = None
+    weekend_end_time_of_day: time | None = None
+    energy: LevelType | None = None
+    context_tags: list[str] | None = None
+    reward_resource_id: str | None = None
+    reward_skill_id: str | None = None
+    reward_amount: float | None = None
+    threshold_resource_id: str | None = None
+    threshold_operator: ThresholdOperator | None = None
+    threshold_value: float | None = None
+    clear_schedule: bool = False
+
+
+@app.get("/recurring-task-templates")
+async def recurring_task_templates_data(active: bool | None = None) -> dict:
+    return {
+        "recurring_task_templates": compact_list(
+            RecurringTaskTemplateAccess.list(active=active)
+        )
+    }
+
+
+@app.get("/recurring-task-templates/{template_id}")
+async def get_recurring_task_template_endpoint(template_id: str) -> dict:
+    template = RecurringTaskTemplateAccess.get(template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Recurring task template not found")
+    return compact(template)
+
+
+@app.post("/recurring-task-templates")
+async def create_recurring_task_template_endpoint(
+    request: RecurringTaskTemplateRequest,
+) -> dict:
+    response_cache.invalidate()
+    return compact(
+        RecurringTaskTemplateAccess.create(
+            RecurringTaskTemplateFields(
+                title=request.title,
+                text=request.text,
+                quest_id=request.quest_id,
+                active=request.active,
+                active_weekdays=request.active_weekdays,
+                active_weekends=request.active_weekends,
+                start_time_of_day=request.start_time_of_day,
+                end_time_of_day=request.end_time_of_day,
+                weekend_start_time_of_day=request.weekend_start_time_of_day,
+                weekend_end_time_of_day=request.weekend_end_time_of_day,
+                energy=request.energy,
+                context_tags=request.context_tags,
+                reward_resource_id=request.reward_resource_id,
+                reward_skill_id=request.reward_skill_id,
+                reward_amount=request.reward_amount,
+                threshold_resource_id=request.threshold_resource_id,
+                threshold_operator=request.threshold_operator,
+                threshold_value=request.threshold_value,
+            )
+        )
+    )
+
+
+@app.patch("/recurring-task-templates/{template_id}")
+async def update_recurring_task_template_endpoint(
+    template_id: str, request: RecurringTaskTemplatePatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = RecurringTaskTemplateAccess.update(
+        template_id,
+        _patch(
+            RecurringTaskTemplateFields,
+            clear={"start_time_of_day", "end_time_of_day"} if request.clear_schedule else set(),
+            title=request.title,
+            quest_id=request.quest_id,
+            text=request.text,
+            active=request.active,
+            active_weekdays=request.active_weekdays,
+            active_weekends=request.active_weekends,
+            start_time_of_day=request.start_time_of_day,
+            end_time_of_day=request.end_time_of_day,
+            weekend_start_time_of_day=request.weekend_start_time_of_day,
+            weekend_end_time_of_day=request.weekend_end_time_of_day,
+            energy=request.energy,
+            context_tags=request.context_tags,
+            reward_resource_id=request.reward_resource_id,
+            reward_skill_id=request.reward_skill_id,
+            reward_amount=request.reward_amount,
+            threshold_resource_id=request.threshold_resource_id,
+            threshold_operator=request.threshold_operator,
+            threshold_value=request.threshold_value,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Recurring task template not found")
+    return compact(result)
+
+
+# --- Recreate rules ---
+
+
+class RecreateRuleRequest(BaseModel):
+    task_id: str
+    new_title: str
+    offset_days: int
+    new_text: str = ""
+    quest_id: str | None = None
+    energy: LevelType | None = None
+    context_tags: list[str] | None = None
+    reward_resource_id: str | None = None
+    reward_skill_id: str | None = None
+    reward_amount: float | None = None
+    overdue_penalty_resource_id: str | None = None
+    overdue_penalty_rate: float | None = None
+
+
+class RecreateRulePatchRequest(BaseModel):
+    new_title: str | None = None
+    new_text: str | None = None
+    quest_id: str | None = None
+    offset_days: int | None = None
+    energy: LevelType | None = None
+    context_tags: list[str] | None = None
+    reward_resource_id: str | None = None
+    reward_skill_id: str | None = None
+    reward_amount: float | None = None
+    active: bool | None = None
+    overdue_penalty_resource_id: str | None = None
+    overdue_penalty_rate: float | None = None
+
+
+@app.get("/recreate-rules")
+async def recreate_rules_data(active: bool | None = None) -> dict:
+    return {"recreate_rules": compact_list(RecreateRuleAccess.list(active=active))}
+
+
+@app.get("/recreate-rules/{rule_id}")
+async def get_recreate_rule_endpoint(rule_id: str) -> dict:
+    rule = RecreateRuleAccess.get(rule_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="Recreate rule not found")
+    return compact(rule)
+
+
+@app.post("/recreate-rules")
+async def create_recreate_rule_endpoint(request: RecreateRuleRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        RecreateRuleAccess.create(
+            RecreateRuleFields(
+                task_id=request.task_id,
+                new_title=request.new_title,
+                new_text=request.new_text,
+                quest_id=request.quest_id,
+                offset_days=request.offset_days,
+                energy=request.energy,
+                context_tags=request.context_tags,
+                reward_resource_id=request.reward_resource_id,
+                reward_skill_id=request.reward_skill_id,
+                reward_amount=request.reward_amount,
+                overdue_penalty_resource_id=request.overdue_penalty_resource_id,
+                overdue_penalty_rate=request.overdue_penalty_rate,
+            )
+        )
+    )
+
+
+@app.patch("/recreate-rules/{rule_id}")
+async def update_recreate_rule_endpoint(
+    rule_id: str, request: RecreateRulePatchRequest
+) -> dict:
+    response_cache.invalidate()
+    result = RecreateRuleAccess.update(
+        rule_id,
+        _patch(
+            RecreateRuleFields,
+            new_title=request.new_title,
+            new_text=request.new_text,
+            quest_id=request.quest_id,
+            offset_days=request.offset_days,
+            energy=request.energy,
+            context_tags=request.context_tags,
+            reward_resource_id=request.reward_resource_id,
+            reward_skill_id=request.reward_skill_id,
+            reward_amount=request.reward_amount,
+            active=request.active,
+            overdue_penalty_resource_id=request.overdue_penalty_resource_id,
+            overdue_penalty_rate=request.overdue_penalty_rate,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Recreate rule not found")
+    return compact(result)
 
 
 @app.get("/ai-calls")

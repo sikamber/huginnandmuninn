@@ -17,6 +17,9 @@ _MIGRATIONS = [
     ("quest", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
     ("questline", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
     ("task", "end_time", "DATETIME"),
+    ("task", "auto_archive", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("timeevent", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("timeevent", "auto_archive", "BOOLEAN NOT NULL DEFAULT 0"),
 ]
 
 _BACKFILLS = {

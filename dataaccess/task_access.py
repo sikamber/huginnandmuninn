@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 ## from os import times_result
+from datetime import date
 from typing import Literal
 from sqlalchemy import SQLColumnExpression
 from sqlmodel import col
@@ -30,6 +31,19 @@ class TaskAccess(ActionableAccess[Task, TaskFields]):
     @classmethod
     def list_by_quest(cls, quest_id: str) -> list[Task]:
         return TaskAccess.list(col(Task.quest_id) == quest_id)
+
+    @classmethod
+    def list_due_for_auto_archive(cls, today: date | None = None) -> list[Task]:
+        """auto_archive=True tasks (archived ones already excluded by the
+        default list() filter) whose relevant time — end_time, or start_time
+        if no end_time — falls on a previous day."""
+        today = today or date.today()
+        due = []
+        for task in cls.list(col(cls.db_model.auto_archive).is_(True)):
+            relevant = task.end_time or task.start_time
+            if relevant is not None and relevant.date() < today:
+                due.append(task)
+        return due
 
     @classmethod
     def description(
