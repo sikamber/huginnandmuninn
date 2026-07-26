@@ -5,7 +5,7 @@ import type { Task, Quest, QuestLine } from "../queries/actionables";
 import { useUpdateTask, useUpdateQuest, useUpdateQuestLine } from "../mutations/actionables";
 import { ActionableLeafRow, ActionableGroupHeader, type RowButton } from "./actionable-row";
 import { ActionableEditModal, type EditTarget } from "./actionable-edit-modal";
-import { isFuture, hasEnded } from "../start-time";
+import { isFuture, hasEnded, compareTimeline, sortByTimeline } from "../start-time";
 import { AiChat } from "./ai-chat";
 import { PencilSquareIcon, PlayIcon } from "@heroicons/react/24/outline";
 
@@ -119,7 +119,7 @@ export function AvailableQuestsPage({ energy }: { energy: Energy | null }) {
 
   const questGroups = new Map<string, QuestGroup>();
   for (const quest of allQuests) {
-    const tasks = getTasksForQuest(quest.id).filter(isTaskShown);
+    const tasks = sortByTimeline(getTasksForQuest(quest.id).filter(isTaskShown));
     const primary = quest.status === "available";
     if (primary || tasks.length > 0) {
       questGroups.set(quest.id, { quest, tasks, primary });
@@ -130,7 +130,8 @@ export function AvailableQuestsPage({ energy }: { energy: Energy | null }) {
   for (const questLine of allQuestLines) {
     const quests = getQuestsForQuestLine(questLine.id)
       .map((q) => questGroups.get(q.id))
-      .filter((g): g is QuestGroup => !!g);
+      .filter((g): g is QuestGroup => !!g)
+      .sort((a, b) => compareTimeline(a.quest, b.quest));
     const primary = questLine.status === "available";
     if (primary || quests.length > 0) {
       questLineGroups.set(questLine.id, { questLine, quests, primary });
@@ -139,15 +140,19 @@ export function AvailableQuestsPage({ energy }: { energy: Energy | null }) {
 
   const nestedQuestIds = new Set<string>();
   for (const g of questLineGroups.values()) for (const qg of g.quests) nestedQuestIds.add(qg.quest.id);
-  const standaloneQuestGroups = [...questGroups.values()].filter((g) => !nestedQuestIds.has(g.quest.id));
+  const standaloneQuestGroups = [...questGroups.values()]
+    .filter((g) => !nestedQuestIds.has(g.quest.id))
+    .sort((a, b) => compareTimeline(a.quest, b.quest));
 
   const nestedTaskIds = new Set<string>();
   for (const g of questGroups.values()) for (const t of g.tasks) nestedTaskIds.add(t.id);
-  const ungroupedTasks = allTasks.filter(isTaskShown).filter((t) => !nestedTaskIds.has(t.id));
+  const ungroupedTasks = sortByTimeline(allTasks.filter(isTaskShown).filter((t) => !nestedTaskIds.has(t.id)));
+
+  const sortedQuestLineGroups = [...questLineGroups.values()].sort((a, b) => compareTimeline(a.questLine, b.questLine));
 
   function getContext() {
     const lines = ["[Currently available quests/tasks:"];
-    for (const g of questLineGroups.values()) {
+    for (const g of sortedQuestLineGroups) {
       lines.push(`Questline "${g.questLine.title}"${g.primary ? " (available)" : " (shown for context)"}`);
       for (const qg of g.quests) {
         lines.push(`  Quest "${qg.quest.title}" (${qg.quest.status})`);
@@ -171,7 +176,7 @@ export function AvailableQuestsPage({ energy }: { energy: Energy | null }) {
 
   return (
     <div>
-      {[...questLineGroups.values()].map((g) => (
+      {sortedQuestLineGroups.map((g) => (
         <QuestLineSection
           key={g.questLine.id}
           group={g}

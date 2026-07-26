@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { LevelType, Reward } from "../queries/actionables";
-import { ThreatChip, BatteryChip, DueChip, StartChip } from "./chips";
+import { BatteryChip, DueChip, StartChip } from "./chips";
 import { RewardBadges } from "./reward-badges";
 
 export type RowButton = {
@@ -33,10 +33,9 @@ function ActionButton({ label, onClick, pending, variant = "default", icon: Icon
   );
 }
 
-function Chips({ threatLevel, energy, deadline, startTime, rewards }: { threatLevel?: LevelType; energy?: LevelType; deadline?: string; startTime?: string; rewards?: Reward[] }) {
+function Chips({ energy, deadline, startTime, rewards }: { energy?: LevelType; deadline?: string; startTime?: string; rewards?: Reward[] }) {
   return (
     <>
-      {threatLevel && <ThreatChip level={threatLevel} />}
       {energy && <BatteryChip level={energy} />}
       {deadline && <DueChip deadlineIso={deadline} />}
       {startTime && <StartChip startTimeIso={startTime} />}
@@ -45,9 +44,8 @@ function Chips({ threatLevel, energy, deadline, startTime, rewards }: { threatLe
   );
 }
 
-export function ActionableLeafRow({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed, strikethrough }: {
+export function ActionableLeafRow({ title, energy, deadline, startTime, rewards, buttons, dimmed, strikethrough }: {
   title: string;
-  threatLevel?: LevelType;
   energy?: LevelType;
   deadline?: string;
   startTime?: string;
@@ -60,7 +58,7 @@ export function ActionableLeafRow({ title, threatLevel, energy, deadline, startT
     <div className="flex items-center justify-between gap-4 py-1.5 flex-wrap sm:flex-nowrap" style={{ opacity: dimmed ? 0.5 : 1 }}>
       <div className="flex items-center gap-2 min-w-0">
         <span className={`truncate text-sm text-[var(--c-text-primary)] ${strikethrough ? "line-through" : ""}`}>{title}</span>
-        <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
+        <Chips energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {buttons.map((b) => <ActionButton key={b.label} {...b} />)}
@@ -69,7 +67,22 @@ export function ActionableLeafRow({ title, threatLevel, energy, deadline, startT
   );
 }
 
-export function ActionableGroupHeader({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed, indent = 0 }: {
+// Quest headers signal threat via a mild tint on the title text rather than
+// a chip — a threat chip sat right above a task's (often also red/amber)
+// deadline chip and the two blended together at a glance. All three levels
+// get a tint (an untinted "medium" used to read as more prominent than a
+// colored "low", since color alone draws the eye regardless of hue) at the
+// same blend strength, via --c-threat-* in index.css, which mix the status
+// hue into --c-text-primary rather than fading it toward transparent — a
+// hint of color at normal reading brightness, not a saturated chip color.
+function threatTitleClass(threatLevel: LevelType | undefined): string {
+  if (threatLevel === "high") return "text-[var(--c-threat-high)]";
+  if (threatLevel === "medium") return "text-[var(--c-threat-medium)]";
+  if (threatLevel === "low") return "text-[var(--c-threat-low)]";
+  return "text-[var(--c-text-primary)]";
+}
+
+export function ActionableGroupHeader({ title, threatLevel, energy, deadline, startTime, rewards, buttons, dimmed, indent = 0, tier = "quest" }: {
   title: string;
   threatLevel?: LevelType;
   energy?: LevelType;
@@ -79,15 +92,28 @@ export function ActionableGroupHeader({ title, threatLevel, energy, deadline, st
   buttons: RowButton[];
   dimmed?: boolean;
   indent?: number;
+  /** "line" gives questlines the same accent chrome as other section headers (e.g. Tracked, Resources), so they read as a tier above quests rather than an equally-weighted peer. */
+  tier?: "line" | "quest";
 }) {
+  const isLine = tier === "line";
   return (
     <div
-      className="flex items-center justify-between gap-4 py-1.5 border-b border-[var(--c-border)] flex-wrap sm:flex-nowrap"
-      style={{ paddingLeft: indent * 0.75 + "rem", opacity: dimmed ? 0.5 : 1 }}
+      className={`flex items-center justify-between gap-4 py-1.5 border-b flex-wrap sm:flex-nowrap ${
+        isLine
+          ? "border-[var(--c-accent)]/35 bg-gradient-to-r from-[var(--c-accent-glow-soft)] to-transparent"
+          : "border-[var(--c-border)]"
+      }`}
+      style={{ paddingLeft: indent * 0.75 + (isLine ? 0.5 : 0) + "rem", paddingRight: isLine ? "0.5rem" : undefined, opacity: dimmed ? 0.5 : 1 }}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className="truncate font-mono font-bold text-sm text-[var(--c-text-primary)] tracking-wide">{title}</span>
-        <Chips threatLevel={threatLevel} energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
+        <span
+          className={`truncate font-mono font-bold text-sm tracking-wide ${
+            isLine ? "text-[var(--c-accent)] uppercase tracking-[0.1em]" : threatTitleClass(threatLevel)
+          }`}
+        >
+          {title}
+        </span>
+        <Chips energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {buttons.map((b) => <ActionButton key={b.label} {...b} />)}

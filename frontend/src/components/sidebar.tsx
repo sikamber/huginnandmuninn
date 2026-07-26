@@ -3,7 +3,6 @@ import { XMarkIcon } from "@heroicons/react/24/outline"
 import { BaseButton, SidebarButton, SmallButton } from "./button"
 import type { Variant } from "./button"
 import { MODES } from "../App"
-import { invalidateAll } from "../mutations/actionables"
 
 
 const ENERGY_LEVELS = ["low", "medium", "high"] as const
@@ -20,7 +19,12 @@ function AiReviewButton() {
       if (!res.ok) throw new Error("Request failed")
       return res
     },
-    onSuccess: () => invalidateAll(queryClient),
+    // /jobs/ai-review runs the whole time_engine check, not just the AI
+    // review handler — it can also regenerate recurring tasks/time events,
+    // apply resource decay, and post GM notes, so a narrow invalidateAll()
+    // (actionables + gamification only) would leave the review queue and
+    // schedule stale. Blanket-invalidate rather than tracking every handler.
+    onSuccess: () => queryClient.invalidateQueries(),
     onSettled: () => {
       setTimeout(() => mutation.reset(), 3000)
     }

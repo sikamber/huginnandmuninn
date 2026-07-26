@@ -6,7 +6,7 @@ import { useCompleteTask, useUpdateTask } from "../mutations/actionables.ts"
 import { BatteryChip, DueChip, StartChip } from "./chips.tsx"
 import { RewardBadges } from "./reward-badges.tsx"
 import { useRewardToast } from "./reward-toast"
-import { isFuture, hasEnded } from "../start-time"
+import { isFuture, hasEnded, sortByTimeline } from "../start-time"
 import { BookmarkIcon, CheckIcon } from "@heroicons/react/24/outline"
 
 
@@ -64,9 +64,7 @@ export function ContextTasks() {
   ).sort()
 
   const shownTasks = selectedTag
-    ? tasks
-      .filter(t => t.status === "active" && (t.contextTags ?? []).includes(selectedTag) && !isFuture(t.startTime) && !hasEnded(t.endTime))
-      .sort((a, b) => (a.startTime ? new Date(a.startTime).getTime() : 0) - (b.startTime ? new Date(b.startTime).getTime() : 0))
+    ? sortByTimeline(tasks.filter(t => t.status === "active" && (t.contextTags ?? []).includes(selectedTag) && !isFuture(t.startTime) && !hasEnded(t.endTime)))
     : []
 
   if (!tasks) return null

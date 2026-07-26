@@ -9,20 +9,6 @@ const CHIP_VARIANT = {
   neutral: "bg-[var(--c-chip-neutral-bg)] text-[var(--c-chip-neutral-text)] border-[var(--c-chip-neutral-border)]",
 } as const;
 
-export function ThreatChip({ level }: { level: string }) {
-  if (level === "high") return (
-    <span className={`${CHIP_BASE} ${CHIP_VARIANT.danger}`}>
-      {level}
-    </span>
-  );
-  if (level === "low") return (
-    <span className={`${CHIP_BASE} ${CHIP_VARIANT.success}`}>
-      {level}
-    </span>
-  );
-  return null;
-}
-
 const BATTERY_LEVEL = {
   low: { fill: 1, border: "border-[var(--c-info)]", fillColor: "bg-[var(--c-info)]" },
   medium: { fill: 2, border: "border-[var(--c-warn)]", fillColor: "bg-[var(--c-warn)]" },

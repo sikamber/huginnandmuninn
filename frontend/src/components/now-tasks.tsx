@@ -1,16 +1,30 @@
 import { useActiveActionables } from "../queries/actionables"
 import type { Task } from "../queries/actionables"
+import { useTimeEvents } from "../queries/time-events"
+import type { TimeEvent } from "../queries/time-events"
 import { useCompleteTask } from "../mutations/actionables"
 import { BatteryChip, DueChip } from "./chips"
 import { RewardBadges } from "./reward-badges"
 import { useRewardToast } from "./reward-toast"
-import { isNow } from "../start-time"
-import { CheckIcon } from "@heroicons/react/24/outline"
+import { isNow, sortByTimeline } from "../start-time"
+import { CheckIcon, BoltIcon } from "@heroicons/react/24/outline"
 
 function formatTime(iso: string): string {
   const d = new Date(iso)
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function NowEventLine({ event }: { event: TimeEvent }) {
+  return (
+    <div className="flex items-center gap-2 py-1">
+      <BoltIcon className="w-3.5 h-3.5 text-[var(--c-info)] shrink-0" />
+      <span className="font-mono text-xs text-[var(--c-text-muted)] shrink-0">
+        {formatTime(event.startTime)}–{formatTime(event.endTime)}
+      </span>
+      <span className="truncate text-sm text-[var(--c-info)]">{event.title}</span>
+    </div>
+  )
 }
 
 function NowTaskLine({ task }: { task: Task }) {
@@ -43,21 +57,26 @@ function NowTaskLine({ task }: { task: Task }) {
 
 export function NowTasks() {
   const { data, error } = useActiveActionables()
+  const { data: timeEvents, error: timeEventsError } = useTimeEvents()
 
-  const tasks = (data?.tasks ?? [])
-    .filter(t => t.status === "active" && isNow(t.startTime, t.endTime))
-    .sort((a, b) => new Date(a.startTime!).getTime() - new Date(b.startTime!).getTime())
+  const tasks = sortByTimeline((data?.tasks ?? []).filter(t => t.status === "active" && isNow(t.startTime, t.endTime)))
+  const events = (timeEvents ?? [])
+    .filter((e) => isNow(e.startTime, e.endTime))
+    .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
 
-  if (error) return <div className="text-[var(--c-danger)] text-sm">Error loading now tasks!</div>
-  if (tasks.length === 0) return null
+  if (error || timeEventsError) return <div className="text-[var(--c-danger)] text-sm">Error loading now tasks!</div>
+  if (tasks.length === 0 && events.length === 0) return null
+
+  const header = events.length === 0 ? "Now" : events.length === 1 ? `Now: ${events[0].title}` : "Now: Multiple events"
 
   return (
     <details className="hud-panel hud-frame hud-clip group" open>
       <summary className="hud-panel-header justify-between cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-        <span>Now</span>
-        <span className="text-xs normal-case tracking-normal transition-transform group-open:rotate-90">▶</span>
+        <span className="truncate">{header}</span>
+        <span className="text-xs normal-case tracking-normal transition-transform group-open:rotate-90 shrink-0">▶</span>
       </summary>
       <div className="flex flex-col gap-2 p-3">
+        {events.map((e) => <NowEventLine key={e.id} event={e} />)}
         {tasks.map((t) => <NowTaskLine key={t.id} task={t} />)}
       </div>
     </details>

@@ -6,21 +6,32 @@ from sqlmodel import Session, select
 
 from database import engine
 from models import (
+    AICall,
     GMNote,
     InboxItem,
+    LogEntry,
     Quest,
     QuestLine,
+    RecreateRule,
+    RecurringTaskTemplate,
+    RecurringTimeEventTemplate,
     Resource,
     Reward,
     Skill,
     SkillTree,
     Subject,
     Task,
+    TimeEvent,
+    TriggerEvent,
+    TriggerReward,
 )
 
 # Parents before children, so re-imported rows can satisfy foreign keys
 # (Task.quest_id -> Quest.id, Quest.quest_line_id -> QuestLine.id,
-# Skill.skill_tree_id -> SkillTree.id, Reward -> Skill/Resource/Task).
+# Skill.skill_tree_id -> SkillTree.id, Reward -> Skill/Resource/Task,
+# TimeEvent.resource_id -> Resource.id, TriggerReward -> TriggerEvent/Skill/Resource,
+# RecurringTaskTemplate -> Quest/Resource/Skill, RecreateRule -> Task/Quest/Resource/Skill,
+# RecurringTimeEventTemplate -> Resource).
 EXPORT_MODELS = [
     QuestLine,
     Quest,
@@ -32,12 +43,20 @@ EXPORT_MODELS = [
     InboxItem,
     GMNote,
     Subject,
+    TimeEvent,
+    TriggerEvent,
+    TriggerReward,
+    RecurringTaskTemplate,
+    RecreateRule,
+    RecurringTimeEventTemplate,
+    AICall,
+    LogEntry,
 ]
 
 # Bump whenever a model change would make older exports incompatible
 # (e.g. a renamed or retyped field that import would silently mishandle),
 # and add a migration step below to translate the old shape forward.
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Oldest export version _migrate() can still translate up to SCHEMA_VERSION.
 MIN_SUPPORTED_SCHEMA_VERSION = 1
@@ -83,11 +102,19 @@ def _migrate_v3_to_v4(data: dict) -> None:
                 record["status"] = "active"
 
 
+def _migrate_v4_to_v5(data: dict) -> None:
+    """v5 added TimeEvent, TriggerEvent, TriggerReward, RecurringTaskTemplate,
+    RecreateRule, RecurringTimeEventTemplate, AICall, and LogEntry to the export.
+    An older export simply doesn't have those keys, which import_data already
+    treats as "no rows" via dict.get(name, []) — nothing to translate."""
+
+
 # Keyed by the version being migrated *from* (e.g. 2 -> the shape at 3).
 _MIGRATIONS: dict[int, Callable[[dict], None]] = {
     1: _migrate_v1_to_v2,
     2: _migrate_v2_to_v3,
     3: _migrate_v3_to_v4,
+    4: _migrate_v4_to_v5,
 }
 
 

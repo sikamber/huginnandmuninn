@@ -6,7 +6,7 @@ import { useUpdateTask, useUpdateQuest, useCompleteTask } from "../mutations/act
 import { ActionableLeafRow, ActionableGroupHeader, type RowButton } from "./actionable-row";
 import { ActionableEditModal, type EditTarget } from "./actionable-edit-modal";
 import { useRewardToast } from "./reward-toast";
-import { isFuture, hasEnded } from "../start-time";
+import { isFuture, hasEnded, compareTimeline, sortByTimeline } from "../start-time";
 import { AiChat } from "./ai-chat";
 import { BookmarkIcon, BookmarkSlashIcon, CheckIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 
@@ -96,8 +96,9 @@ function QuestLineSection({ group, onEditQuestLine, onEditQuest, onEditTask }: {
         startTime={questLine.startTime}
         buttons={[{ label: "Edit", icon: PencilSquareIcon, variant: "muted", onClick: () => onEditQuestLine(questLine) }]}
         dimmed={!primary || isFuture(questLine.startTime)}
+        tier="line"
       />
-      <div className="pl-3">
+      <div className="pl-3 ml-2 border-l-2 border-[var(--c-accent)]/20">
         {quests.length === 0
           ? <div className="text-xs text-[var(--c-text-dim)] py-1">no quests</div>
           : quests.map((g) => <QuestSection key={g.quest.id} group={g} onEditQuest={onEditQuest} onEditTask={onEditTask} />)}
@@ -118,7 +119,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
 
   const questGroups = new Map<string, QuestGroup>();
   for (const quest of allQuests) {
-    const tasks = getTasksForQuest(quest.id).filter(isTaskShown);
+    const tasks = sortByTimeline(getTasksForQuest(quest.id).filter(isTaskShown));
     const primary = quest.status === "active";
     if (primary || (quest.status === "available" && tasks.length > 0)) {
       questGroups.set(quest.id, { quest, tasks, primary });
@@ -129,7 +130,8 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
   for (const questLine of allQuestLines) {
     const quests = getQuestsForQuestLine(questLine.id)
       .map((q) => questGroups.get(q.id))
-      .filter((g): g is QuestGroup => !!g);
+      .filter((g): g is QuestGroup => !!g)
+      .sort((a, b) => compareTimeline(a.quest, b.quest));
     const primary = questLine.status === "active";
     if (primary || (questLine.status === "available" && quests.length > 0)) {
       questLineGroups.set(questLine.id, { questLine, quests, primary });
@@ -138,15 +140,19 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
 
   const nestedQuestIds = new Set<string>();
   for (const g of questLineGroups.values()) for (const qg of g.quests) nestedQuestIds.add(qg.quest.id);
-  const standaloneQuestGroups = [...questGroups.values()].filter((g) => !nestedQuestIds.has(g.quest.id));
+  const standaloneQuestGroups = [...questGroups.values()]
+    .filter((g) => !nestedQuestIds.has(g.quest.id))
+    .sort((a, b) => compareTimeline(a.quest, b.quest));
 
   const nestedTaskIds = new Set<string>();
   for (const g of questGroups.values()) for (const t of g.tasks) nestedTaskIds.add(t.id);
-  const ungroupedTasks = allTasks.filter(isTaskShown).filter((t) => !nestedTaskIds.has(t.id));
+  const ungroupedTasks = sortByTimeline(allTasks.filter(isTaskShown).filter((t) => !nestedTaskIds.has(t.id)));
+
+  const sortedQuestLineGroups = [...questLineGroups.values()].sort((a, b) => compareTimeline(a.questLine, b.questLine));
 
   function getContext() {
     const lines = ["[Current quest log (active/tracked items):"];
-    for (const g of questLineGroups.values()) {
+    for (const g of sortedQuestLineGroups) {
       lines.push(`Questline "${g.questLine.title}"${g.primary ? "" : " (available, shown for context)"}`);
       for (const qg of g.quests) {
         lines.push(`  Quest "${qg.quest.title}" (${qg.quest.status})`);
@@ -170,7 +176,7 @@ export function QuestLogPage({ energy }: { energy: Energy | null }) {
 
   return (
     <div>
-      {[...questLineGroups.values()].map((g) => (
+      {sortedQuestLineGroups.map((g) => (
         <QuestLineSection
           key={g.questLine.id}
           group={g}

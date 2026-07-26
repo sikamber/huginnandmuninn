@@ -42,6 +42,21 @@
   --c-danger-glow: rgba(255, 84, 104, 0.3);
   --c-warn: #ffb020;
   --c-info: #45c1e8;
+  /* Distinct from --c-accent/--c-warn (both amber) so a medium-threat quest
+     title doesn't read as the same hue as the accent-colored questline
+     chrome above it. */
+  --c-caution: #e8c547;
+
+  /* Threat-level text tints (quest titles) — same hue family as the status
+     colors above, but blended toward --c-text-primary rather than faded
+     toward transparent, so they stay a mild hint of color at normal
+     readable brightness instead of a saturated, attention-grabbing chip.
+     Plain var() fallback below for browsers without color-mix; overridden
+     under @supports further down (same pattern Tailwind's own opacity
+     utilities use elsewhere in this file's generated CSS). */
+  --c-threat-high: var(--c-danger);
+  --c-threat-medium: var(--c-caution);
+  --c-threat-low: var(--c-success);
 
   /* Chips (dark, bordered — no light-mode fills) */
   --c-chip-neutral-bg: #141c24;
@@ -60,6 +75,14 @@
   --c-review-note-color: #ffcf7a;
   --c-btn-inactive-bg: var(--c-bg-muted);
   --c-btn-inactive-text: var(--c-text-secondary);
+}
+
+@supports (color: color-mix(in lab, red, red)) {
+  :root {
+    --c-threat-high: color-mix(in oklab, var(--c-danger) 38%, var(--c-text-primary));
+    --c-threat-medium: color-mix(in oklab, var(--c-caution) 38%, var(--c-text-primary));
+    --c-threat-low: color-mix(in oklab, var(--c-success) 38%, var(--c-text-primary));
+  }
 }
 
 html, body {

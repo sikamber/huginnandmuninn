@@ -7,7 +7,7 @@ export function formatAmount(amount: number): string {
   return amount > 0 ? `+${amount}` : `${amount}`;
 }
 
-function useSkillAndResourceLookup() {
+export function useSkillAndResourceLookup() {
   const { data } = useGamifications();
   return useMemo(() => {
     const skills = new Map<string, { title: string }>();
