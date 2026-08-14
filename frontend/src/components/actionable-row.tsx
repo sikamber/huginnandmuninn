@@ -56,7 +56,7 @@ export function ActionableLeafRow({ title, energy, deadline, startTime, rewards,
 }) {
   return (
     <div className="flex items-center justify-between gap-4 py-1.5 flex-wrap sm:flex-nowrap" style={{ opacity: dimmed ? 0.5 : 1 }}>
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 flex-1 min-w-0">
         <span className={`truncate text-sm text-[var(--c-text-primary)] ${strikethrough ? "line-through" : ""}`}>{title}</span>
         <Chips energy={energy} deadline={deadline} startTime={startTime} rewards={rewards} />
       </div>
@@ -105,7 +105,7 @@ export function ActionableGroupHeader({ title, threatLevel, energy, deadline, st
       }`}
       style={{ paddingLeft: indent * 0.75 + (isLine ? 0.5 : 0) + "rem", paddingRight: isLine ? "0.5rem" : undefined, opacity: dimmed ? 0.5 : 1 }}
     >
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-2 flex-1 min-w-0">
         <span
           className={`truncate font-mono font-bold text-sm tracking-wide ${
             isLine ? "text-[var(--c-accent)] uppercase tracking-[0.1em]" : threatTitleClass(threatLevel)
