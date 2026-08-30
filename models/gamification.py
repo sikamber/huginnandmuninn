@@ -8,9 +8,38 @@ from sqlmodel import Field
 from models.base_models import ItemFields
 from gamification import RegenMode
 
+ACKNOWLEDGED_LEVEL_DESCRIPTION = (
+    "Highest level the user has been shown a celebration for. A level-up is pending "
+    "whenever the computed level exceeds this watermark — because it is derived rather "
+    "than event-driven, every path that grants XP is covered automatically"
+)
+
+
+class CharacterClassFields(ItemFields):
+    """A character class — the top tier of the skill hierarchy, owning skill
+    trees the way trees own skills. Named CharacterClass because `class` is a
+    keyword; the table is `characterclass`."""
+
+    unlocked_at: datetime | None = Field(
+        default=None,
+        description="When the user unlocked this class. Null means known but still locked",
+    )
+    acknowledged_level: int = Field(
+        default=0, description=ACKNOWLEDGED_LEVEL_DESCRIPTION
+    )
+
+
+class CharacterClass(CharacterClassFields, table=True):
+    pass
+
 
 class SkillTreeFields(ItemFields):
-    pass
+    character_class_id: str | None = Field(
+        default=None, foreign_key="characterclass.id"
+    )
+    acknowledged_level: int = Field(
+        default=0, description=ACKNOWLEDGED_LEVEL_DESCRIPTION
+    )
 
 
 class SkillTree(SkillTreeFields, table=True):
@@ -20,6 +49,9 @@ class SkillTree(SkillTreeFields, table=True):
 class SkillFields(ItemFields):
     skill_tree_id: str | None = Field(default=None, foreign_key="skilltree.id")
     xp: int = Field(default=0, description="Only changes through granted rewards")
+    acknowledged_level: int = Field(
+        default=0, description=ACKNOWLEDGED_LEVEL_DESCRIPTION
+    )
 
 
 class Skill(SkillFields, table=True):

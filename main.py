@@ -37,7 +37,13 @@ from backup import (
 from cache import response_cache
 from chat_deps import ChatDeps, ChatMode, HttpChatMode, CACHE_SETTINGS
 from database import create_tables
-from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, RegenMode, level_progress
+from gamification import (
+    CLASS_LEVEL_BASE,
+    SKILL_LEVEL_BASE,
+    TREE_LEVEL_BASE,
+    RegenMode,
+    level_progress,
+)
 from tool_events import extract_tool_events
 from models import (
     QuestFields,
@@ -51,6 +57,7 @@ from models import (
     Subject,
     SubjectFields,
     LogEntryFields,
+    CharacterClassFields,
     SkillTree,
     SkillTreeFields,
     Skill,
@@ -74,6 +81,8 @@ from dataaccess import (
     SubjectAccess,
     AICallAccess,
     LogEntryAccess,
+    CharacterClassAccess,
+    LevelUpAccess,
     SkillTreeAccess,
     SkillAccess,
     ResourceAccess,
@@ -174,9 +183,16 @@ task, quest, or quest line (`target_id`). Use create_gm_note / update_gm_note / 
 
 ## Gamification — skills and resources
 The user earns rewards for completing tasks and quests. Two kinds:
-- **Skills**: grow-only XP tracks grouped into skill trees (e.g. tree "Fitness" with skills
-  "Running", "Strength"). Levels are computed from XP; each level costs more than the last.
-  Skill XP never decreases and is only granted through rewards on completed items.
+- **Skills**: grow-only XP tracks grouped into skill trees, which in turn belong to character
+  classes (e.g. class "Athlete" > tree "Fitness" > skills "Running", "Strength"). Levels are
+  computed from XP; each level costs more than the last. Skill XP never decreases and is only
+  granted through rewards on completed items.
+  A class levels off the total XP of all skills in all its trees, at 10x a tree's requirement
+  (which is itself 10x a skill's), so class levels are rare and meant to feel like landmarks —
+  aim for a handful of broad classes covering whole areas of the user's life, not one per
+  interest. A class can be created locked (`create_class(unlocked=False)`) so it sits visible
+  but unearned until the user unlocks it; trees and skills can live without a class, and show
+  up unclassed until one is assigned.
 - **Resources**: spendable currencies (e.g. "Gold"). Only resources can be spent. Resources
   may automatically decay or replenish each night toward a default value.
 
@@ -200,7 +216,7 @@ set_rewards; they are granted automatically when the item is marked done:
 - Never adjust skill XP or resource amounts directly to "grant" rewards — always attach
   rewards so granting stays tied to completion. Use spend_resource (with a reason) when the
   user spends; use update_resource only for setup or corrections the user asks for.
-- Create or propose new skills, trees, or resources only with the user's agreement.
+- Create or propose new skills, trees, classes, or resources only with the user's agreement.
 
 ## Radar rules
 The nightly job checks these automatically (empty/stalled containers, missing data, tracked but
@@ -690,34 +706,82 @@ async def update_quest_line(
 
 
 def build_gamification_data() -> dict:
+    # Level-ups are derived here rather than fired as events at grant time:
+    # `acknowledged_level` is a watermark, so anything that raises XP — reward
+    # grants, trigger events, the nightly job, whatever gets added later — shows
+    # up as pending without needing its own hook, and stays pending across
+    # reloads until the UI acknowledges it.
+    pending_level_ups: list[dict] = []
+
+    def note_level_up(kind: str, item, level: int) -> None:
+        if level > item.acknowledged_level:
+            pending_level_ups.append(
+                {
+                    "kind": kind,
+                    "id": item.id,
+                    "title": item.title,
+                    "from_level": item.acknowledged_level,
+                    "to_level": level,
+                }
+            )
+
     def skill_payload(skill) -> dict:
+        progress = level_progress(skill.xp, SKILL_LEVEL_BASE)
+        note_level_up("skill", skill, progress["level"])
         return {
             "id": skill.id,
             "title": skill.title,
             "text": skill.text,
             "xp": skill.xp,
-            **level_progress(skill.xp, SKILL_LEVEL_BASE),
+            **progress,
+        }
+
+    def tree_payload(tree, tree_skills) -> dict:
+        total_xp = sum(s.xp for s in tree_skills)
+        progress = level_progress(total_xp, TREE_LEVEL_BASE)
+        note_level_up("skill_tree", tree, progress["level"])
+        return {
+            "id": tree.id,
+            "title": tree.title,
+            "text": tree.text,
+            "character_class_id": tree.character_class_id,
+            "total_xp": total_xp,
+            **progress,
+            "skills": [skill_payload(s) for s in tree_skills],
         }
 
     skills_by_tree: dict[str | None, list] = {}
     for skill in SkillAccess.list():
         skills_by_tree.setdefault(skill.skill_tree_id, []).append(skill)
 
-    trees = []
+    trees_by_class: dict[str | None, list] = {}
     for tree in SkillTreeAccess.list():
-        tree_skills = skills_by_tree.pop(tree.id, [])
-        total_xp = sum(s.xp for s in tree_skills)
-        trees.append(
+        payload = tree_payload(tree, skills_by_tree.pop(tree.id, []))
+        trees_by_class.setdefault(tree.character_class_id, []).append(payload)
+
+    classes = []
+    for character_class in CharacterClassAccess.list():
+        class_trees = trees_by_class.pop(character_class.id, [])
+        total_xp = sum(t["total_xp"] for t in class_trees)
+        progress = level_progress(total_xp, CLASS_LEVEL_BASE)
+        note_level_up("class", character_class, progress["level"])
+        classes.append(
             {
-                "id": tree.id,
-                "title": tree.title,
-                "text": tree.text,
+                "id": character_class.id,
+                "title": character_class.title,
+                "text": character_class.text,
+                "unlocked_at": character_class.unlocked_at.isoformat()
+                if character_class.unlocked_at
+                else None,
                 "total_xp": total_xp,
-                **level_progress(total_xp, TREE_LEVEL_BASE),
-                "skills": [skill_payload(s) for s in tree_skills],
+                **progress,
+                "skill_trees": class_trees,
             }
         )
 
+    # Whatever is left over never had a parent, or points at one that has since
+    # been deleted — either way it still has to render somewhere.
+    orphan_skill_trees = [t for trees in trees_by_class.values() for t in trees]
     orphan_skills = [
         skill_payload(s) for skills in skills_by_tree.values() for s in skills
     ]
@@ -740,25 +804,113 @@ def build_gamification_data() -> dict:
         for r in ResourceAccess.list()
     ]
 
-    return {"skill_trees": trees, "orphan_skills": orphan_skills, "resources": resources}
+    # Smallest tier first, so a completion that levels a skill, its tree and its
+    # class celebrates as a crescendo rather than an anticlimax.
+    tier_order = {"skill": 0, "skill_tree": 1, "class": 2}
+    pending_level_ups.sort(key=lambda entry: tier_order[entry["kind"]])
+
+    return {
+        "classes": classes,
+        "orphan_skill_trees": orphan_skill_trees,
+        "orphan_skills": orphan_skills,
+        "resources": resources,
+        "pending_level_ups": pending_level_ups,
+    }
 
 
 @agent.tool_plain
-async def create_skill_tree(title: str, text: str | None = None) -> dict:
-    """Create a skill tree — a collection that skills belong to. The tree's level is
-    computed from the total XP of its skills."""
+async def create_class(
+    title: str, text: str | None = None, unlocked: bool = True
+) -> dict:
+    """Create a character class — the top tier of the hierarchy, a collection that
+    skill trees belong to. Its level is computed from the total XP of all skills in
+    all of its trees. Pass unlocked=False to create it as a locked class the user
+    has yet to earn."""
     response_cache.invalidate()
-    return compact(SkillTreeAccess.create(SkillTreeFields(title=title, text=text or "")))
+    return compact(
+        CharacterClassAccess.create(
+            CharacterClassFields(
+                title=title,
+                text=text or "",
+                unlocked_at=datetime.now() if unlocked else None,
+            )
+        )
+    )
+
+
+@agent.tool_plain
+async def update_class(
+    class_id: str,
+    title: str | None = None,
+    text: str | None = None,
+    unlocked: bool | None = None,
+) -> dict | None:
+    """Update a character class's title or text, or unlock/re-lock it. Unlocking
+    stamps the current time; re-locking clears the stamp."""
+    response_cache.invalidate()
+    result = CharacterClassAccess.update(
+        class_id,
+        _patch(
+            CharacterClassFields,
+            clear={"unlocked_at"} if unlocked is False else set(),
+            title=title,
+            text=text,
+            unlocked_at=datetime.now() if unlocked else None,
+        ),
+    )
+    return compact(result) if result else None
+
+
+@agent.tool_plain
+async def list_classes() -> list[dict]:
+    """List all character classes."""
+    return compact_list(CharacterClassAccess.list())
+
+
+@agent.tool_plain
+async def get_class(class_id: str) -> dict | None:
+    """Fetch a single character class by id."""
+    character_class = CharacterClassAccess.get(class_id)
+    return compact(character_class) if character_class else None
+
+
+@agent.tool_plain
+async def create_skill_tree(
+    title: str, character_class_id: str | None = None, text: str | None = None
+) -> dict:
+    """Create a skill tree — a collection that skills belong to, optionally
+    belonging to a character class. The tree's level is computed from the total XP
+    of its skills."""
+    response_cache.invalidate()
+    return compact(
+        SkillTreeAccess.create(
+            SkillTreeFields(
+                title=title, character_class_id=character_class_id, text=text or ""
+            )
+        )
+    )
 
 
 @agent.tool_plain
 async def update_skill_tree(
-    skill_tree_id: str, title: str | None = None, text: str | None = None
+    skill_tree_id: str,
+    title: str | None = None,
+    text: str | None = None,
+    character_class_id: str | None = None,
+    clear_class: bool = False,
 ) -> dict | None:
-    """Update a skill tree's title or text."""
+    """Update a skill tree's title, text, or character class. Pass clear_class=True
+    to detach it from its class — a null character_class_id means "leave as is"."""
     response_cache.invalidate()
     result = SkillTreeAccess.update(
-        skill_tree_id, _patch(SkillTreeFields, title=title, text=text)
+        skill_tree_id,
+        _patch(
+            SkillTreeFields,
+            clear={"character_class_id"} if clear_class else set(),
+            title=title,
+            text=text,
+            character_class_id=character_class_id,
+        ),
     )
     return compact(result) if result else None
 
@@ -2367,13 +2519,104 @@ async def gamification_data() -> dict:
     return build_gamification_data()
 
 
+class LevelUpAckRequest(BaseModel):
+    """One acknowledged celebration. `level` is the level that was shown, which
+    is what the watermark moves to — sending the level rather than "ack this
+    item" keeps a stale client from swallowing a level-up it never displayed."""
+
+    kind: str
+    id: str
+    level: int
+
+
+@app.post("/gamification/level-ups/ack")
+async def acknowledge_level_ups(requests: list[LevelUpAckRequest]) -> dict:
+    acknowledged = 0
+    for request in requests:
+        try:
+            title = LevelUpAccess.acknowledge(request.kind, request.id, request.level)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if title is None:
+            continue
+        acknowledged += 1
+        LogEntryAccess.write(
+            f"Level up: {title} reached LV {request.level}",
+            f"{request.kind} {request.id}",
+        )
+    response_cache.invalidate()
+    return {"acknowledged": acknowledged}
+
+
+class ClassRequest(BaseModel):
+    title: str
+    text: str = ""
+    unlocked: bool = True
+
+
+class ClassPatchRequest(BaseModel):
+    title: str | None = None
+    text: str | None = None
+    unlocked: bool | None = None
+
+
+@app.post("/classes")
+async def create_class_endpoint(request: ClassRequest) -> dict:
+    response_cache.invalidate()
+    return compact(
+        CharacterClassAccess.create(
+            CharacterClassFields(
+                title=request.title,
+                text=request.text,
+                unlocked_at=datetime.now() if request.unlocked else None,
+            )
+        )
+    )
+
+
+@app.patch("/classes/{class_id}")
+async def update_class_endpoint(class_id: str, request: ClassPatchRequest) -> dict:
+    response_cache.invalidate()
+    result = CharacterClassAccess.update(
+        class_id,
+        _patch(
+            CharacterClassFields,
+            clear={"unlocked_at"} if request.unlocked is False else set(),
+            title=request.title,
+            text=request.text,
+            unlocked_at=datetime.now() if request.unlocked else None,
+        ),
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Class not found")
+    return compact(result)
+
+
+@app.get("/classes")
+async def classes_data() -> dict:
+    return {"classes": compact_list(CharacterClassAccess.list())}
+
+
+@app.get("/classes/{class_id}")
+async def get_class_endpoint(class_id: str) -> dict:
+    character_class = CharacterClassAccess.get(class_id)
+    if not character_class:
+        raise HTTPException(status_code=404, detail="Class not found")
+    return compact(character_class)
+
+
 class SkillTreeRequest(BaseModel):
     title: str
+    character_class_id: str | None = None
     text: str = ""
 
 
 class SkillTreePatchRequest(BaseModel):
     title: str | None = None
+    character_class_id: str | None = None
+    # A null character_class_id reads as "unchanged", so detaching a tree from
+    # its class needs its own flag.
+    clear_class: bool = False
     text: str | None = None
 
 
@@ -2381,7 +2624,13 @@ class SkillTreePatchRequest(BaseModel):
 async def create_skill_tree_endpoint(request: SkillTreeRequest) -> dict:
     response_cache.invalidate()
     return compact(
-        SkillTreeAccess.create(SkillTreeFields(title=request.title, text=request.text))
+        SkillTreeAccess.create(
+            SkillTreeFields(
+                title=request.title,
+                character_class_id=request.character_class_id,
+                text=request.text,
+            )
+        )
     )
 
 
@@ -2391,7 +2640,14 @@ async def update_skill_tree_endpoint(
 ) -> dict:
     response_cache.invalidate()
     result = SkillTreeAccess.update(
-        tree_id, _patch(SkillTreeFields, title=request.title, text=request.text)
+        tree_id,
+        _patch(
+            SkillTreeFields,
+            clear={"character_class_id"} if request.clear_class else set(),
+            title=request.title,
+            character_class_id=request.character_class_id,
+            text=request.text,
+        ),
     )
     if not result:
         raise HTTPException(status_code=404, detail="Skill tree not found")

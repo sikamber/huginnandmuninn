@@ -6,6 +6,8 @@ from sqlmodel import Session, col, select
 from database import engine
 from gamification import regen_amount
 from models import (
+    CharacterClass,
+    CharacterClassFields,
     Resource,
     ResourceFields,
     Reward,
@@ -16,6 +18,11 @@ from models import (
     SkillTreeFields,
 )
 from dataaccess.base_access import ItemAccess
+
+
+class CharacterClassAccess(ItemAccess[CharacterClass, CharacterClassFields]):
+    db_model = CharacterClass
+    fields_model = CharacterClassFields
 
 
 class SkillTreeAccess(ItemAccess[SkillTree, SkillTreeFields]):
@@ -125,6 +132,35 @@ class ResourceAccess(ItemAccess[Resource, ResourceFields]):
                 session.add(resource)
             session.commit()
         return adjustments
+
+
+class LevelUpAccess:
+    """Acknowledgement side of the level-up watermark. Pending level-ups are
+    derived in main.build_gamification_data (level > acknowledged_level); this
+    is the only thing that moves the watermark."""
+
+    KINDS = {"skill": Skill, "skill_tree": SkillTree, "class": CharacterClass}
+
+    @classmethod
+    def acknowledge(cls, kind: str, item_id: str, level: int) -> str | None:
+        """Raise the watermark to `level`. Monotonic — an ack that arrives out
+        of order (or twice) can never lower it and re-open a celebration that
+        has already been shown. Returns the item's title if the watermark
+        actually moved, None if it was already at or above `level`."""
+        db_model = cls.KINDS.get(kind)
+        if db_model is None:
+            raise ValueError(f"Unknown level-up kind {kind!r}")
+        with Session(engine) as session:
+            item = session.get(db_model, item_id)
+            if item is None:
+                raise ValueError(f"No {kind} with id {item_id}")
+            if level <= item.acknowledged_level:
+                return None
+            item.acknowledged_level = level
+            item.updated_at = datetime.now()
+            session.add(item)
+            session.commit()
+            return item.title
 
 
 class RewardAccess(ItemAccess[Reward, RewardFields]):

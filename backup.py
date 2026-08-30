@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from database import engine
 from models import (
     AICall,
+    CharacterClass,
     GMNote,
     InboxItem,
     LogEntry,
@@ -28,6 +29,7 @@ from models import (
 
 # Parents before children, so re-imported rows can satisfy foreign keys
 # (Task.quest_id -> Quest.id, Quest.quest_line_id -> QuestLine.id,
+# SkillTree.character_class_id -> CharacterClass.id,
 # Skill.skill_tree_id -> SkillTree.id, Reward -> Skill/Resource/Task,
 # TimeEvent.resource_id -> Resource.id, TriggerReward -> TriggerEvent/Skill/Resource,
 # RecurringTaskTemplate -> Quest/Resource/Skill, RecreateRule -> Task/Quest/Resource/Skill,
@@ -36,6 +38,7 @@ EXPORT_MODELS = [
     QuestLine,
     Quest,
     Task,
+    CharacterClass,
     SkillTree,
     Skill,
     Resource,
@@ -56,7 +59,7 @@ EXPORT_MODELS = [
 # Bump whenever a model change would make older exports incompatible
 # (e.g. a renamed or retyped field that import would silently mishandle),
 # and add a migration step below to translate the old shape forward.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Oldest export version _migrate() can still translate up to SCHEMA_VERSION.
 MIN_SUPPORTED_SCHEMA_VERSION = 1
@@ -109,12 +112,20 @@ def _migrate_v4_to_v5(data: dict) -> None:
     treats as "no rows" via dict.get(name, []) — nothing to translate."""
 
 
+def _migrate_v5_to_v6(data: dict) -> None:
+    """v6 added CharacterClass, plus a nullable SkillTree.character_class_id.
+    An older export has neither — the missing model key is already treated as
+    "no rows" via dict.get(name, []), and the missing column defaults to None,
+    which lands those trees in the unclassed bucket. Nothing to translate."""
+
+
 # Keyed by the version being migrated *from* (e.g. 2 -> the shape at 3).
 _MIGRATIONS: dict[int, Callable[[dict], None]] = {
     1: _migrate_v1_to_v2,
     2: _migrate_v2_to_v3,
     3: _migrate_v3_to_v4,
     4: _migrate_v4_to_v5,
+    5: _migrate_v5_to_v6,
 }
 
 

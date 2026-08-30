@@ -7,6 +7,8 @@ from .subject_access import SubjectAccess as SubjectAccess
 from .ai_call_access import AICallAccess as AICallAccess
 from .log_entry_access import LogEntryAccess as LogEntryAccess
 from .gamification_access import (
+    CharacterClassAccess as CharacterClassAccess,
+    LevelUpAccess as LevelUpAccess,
     SkillTreeAccess as SkillTreeAccess,
     SkillAccess as SkillAccess,
     ResourceAccess as ResourceAccess,

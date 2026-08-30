@@ -2,6 +2,10 @@ import { useQuery } from "@tanstack/react-query"
 
 export type RegenMode = "none" | "fixed" | "proportional"
 
+/** The three tiers of the XP hierarchy: skills roll up into skill trees, which
+ *  roll up into character classes. Level-ups are reported against all three. */
+export type LevelKind = "skill" | "skill_tree" | "class"
+
 type LevelProgressFromAPI = {
   level: number
   xp_into_level: number
@@ -19,8 +23,26 @@ type SkillTreeFromAPI = LevelProgressFromAPI & {
   id: string
   title: string
   text: string
+  character_class_id: string | null
   total_xp: number
   skills: SkillFromAPI[]
+}
+
+type CharacterClassFromAPI = LevelProgressFromAPI & {
+  id: string
+  title: string
+  text: string
+  unlocked_at: string | null
+  total_xp: number
+  skill_trees: SkillTreeFromAPI[]
+}
+
+type PendingLevelUpFromAPI = {
+  kind: LevelKind
+  id: string
+  title: string
+  from_level: number
+  to_level: number
 }
 
 type ResourceFromAPI = {
@@ -39,9 +61,11 @@ type ResourceFromAPI = {
 }
 
 type GamificationResponse = {
-  skill_trees: SkillTreeFromAPI[]
+  classes: CharacterClassFromAPI[]
+  orphan_skill_trees: SkillTreeFromAPI[]
   orphan_skills: SkillFromAPI[]
   resources: ResourceFromAPI[]
+  pending_level_ups: PendingLevelUpFromAPI[]
 }
 
 
@@ -62,8 +86,26 @@ export type SkillTree = LevelProgress & {
   id: string
   title: string
   text: string
+  characterClassId: string | null
   totalXp: number
   skills: Skill[]
+}
+
+export type CharacterClass = LevelProgress & {
+  id: string
+  title: string
+  text: string
+  unlockedAt: string | null
+  totalXp: number
+  skillTrees: SkillTree[]
+}
+
+export type PendingLevelUp = {
+  kind: LevelKind
+  id: string
+  title: string
+  fromLevel: number
+  toLevel: number
 }
 
 export type Resource = {
@@ -82,9 +124,11 @@ export type Resource = {
 }
 
 export type GamificationsData = {
-  skillTrees: SkillTree[]
+  classes: CharacterClass[]
+  orphanSkillTrees: SkillTree[]
   orphanSkills: Skill[]
   resources: Resource[]
+  pendingLevelUps: PendingLevelUp[]
 }
 
 
@@ -105,11 +149,36 @@ function toSkillTree(item: SkillTreeFromAPI): SkillTree {
     id: item.id,
     title: item.title,
     text: item.text,
+    characterClassId: item.character_class_id,
     totalXp: item.total_xp,
     level: item.level,
     xpIntoLevel: item.xp_into_level,
     xpForNextLevel: item.xp_for_next_level,
     skills: item.skills.map(toSkill),
+  }
+}
+
+function toCharacterClass(item: CharacterClassFromAPI): CharacterClass {
+  return {
+    id: item.id,
+    title: item.title,
+    text: item.text,
+    unlockedAt: item.unlocked_at,
+    totalXp: item.total_xp,
+    level: item.level,
+    xpIntoLevel: item.xp_into_level,
+    xpForNextLevel: item.xp_for_next_level,
+    skillTrees: item.skill_trees.map(toSkillTree),
+  }
+}
+
+function toPendingLevelUp(item: PendingLevelUpFromAPI): PendingLevelUp {
+  return {
+    kind: item.kind,
+    id: item.id,
+    title: item.title,
+    fromLevel: item.from_level,
+    toLevel: item.to_level,
   }
 }
 
@@ -132,9 +201,11 @@ function toResource(item: ResourceFromAPI): Resource {
 
 function toGamificationsData(response: GamificationResponse): GamificationsData {
   return {
-    skillTrees: response.skill_trees.map(toSkillTree),
+    classes: response.classes.map(toCharacterClass),
+    orphanSkillTrees: response.orphan_skill_trees.map(toSkillTree),
     orphanSkills: response.orphan_skills.map(toSkill),
     resources: response.resources.map(toResource),
+    pendingLevelUps: response.pending_level_ups.map(toPendingLevelUp),
   }
 }
 // --- Query -------------------------------------------------
@@ -153,4 +224,21 @@ export function useGamifications() {
     queryKey: gamificationsKey,
     queryFn: fetchGamifications,
   })
+}
+
+/** Every skill in the hierarchy, flattened — for lookups that don't care where
+ *  a skill sits (reward badges, skill pickers). */
+export function allSkills(data: GamificationsData | undefined): Skill[] {
+  if (!data) return []
+  return [
+    ...data.classes.flatMap((c) => c.skillTrees.flatMap((t) => t.skills)),
+    ...data.orphanSkillTrees.flatMap((t) => t.skills),
+    ...data.orphanSkills,
+  ]
+}
+
+/** Every skill tree, classed or not. */
+export function allSkillTrees(data: GamificationsData | undefined): SkillTree[] {
+  if (!data) return []
+  return [...data.classes.flatMap((c) => c.skillTrees), ...data.orphanSkillTrees]
 }

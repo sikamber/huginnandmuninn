@@ -3,6 +3,9 @@ import sqlite3
 
 from sqlmodel import SQLModel, create_engine
 
+# Pure math module with no DB imports of its own, so this can't cycle back.
+from gamification import SKILL_LEVEL_BASE, TREE_LEVEL_BASE, level_for_xp
+
 db_path = os.environ.get("DATABASE_PATH", "app.db")
 engine = create_engine(f"sqlite:///{db_path}")
 
@@ -20,6 +23,11 @@ _MIGRATIONS = [
     ("task", "auto_archive", "BOOLEAN NOT NULL DEFAULT 0"),
     ("timeevent", "archived", "BOOLEAN NOT NULL DEFAULT 0"),
     ("timeevent", "auto_archive", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("skilltree", "character_class_id", "VARCHAR"),
+    # Deliberately nullable despite the models declaring int: NULL is how
+    # _stamp_existing_level_watermarks recognises a row that predates the column.
+    ("skill", "acknowledged_level", "INTEGER"),
+    ("skilltree", "acknowledged_level", "INTEGER"),
 ]
 
 _BACKFILLS = {
@@ -49,6 +57,34 @@ _STATUS_CLAMPS = [
 ]
 
 
+def _stamp_existing_level_watermarks(conn: sqlite3.Connection) -> None:
+    """`acknowledged_level` is a watermark — a level-up is pending whenever the
+    computed level rises above it. Rows created from here on start at level 0
+    with 0 XP, so the model default of 0 is already right for them. Rows that
+    predate the column already have XP, though, and would otherwise present a
+    backlog of level-ups the user has long since lived through. Stamp those at
+    their current level exactly once; NULL is what marks a row as never stamped,
+    which is why the migration adds the column nullable."""
+    for skill_id, xp in conn.execute(
+        "SELECT id, xp FROM skill WHERE acknowledged_level IS NULL"
+    ).fetchall():
+        conn.execute(
+            "UPDATE skill SET acknowledged_level = ? WHERE id = ?",
+            (level_for_xp(xp, SKILL_LEVEL_BASE), skill_id),
+        )
+    for tree_id, total_xp in conn.execute(
+        "SELECT t.id, COALESCE(SUM(s.xp), 0) FROM skilltree t "
+        "LEFT JOIN skill s ON s.skill_tree_id = t.id "
+        "WHERE t.acknowledged_level IS NULL GROUP BY t.id"
+    ).fetchall():
+        conn.execute(
+            "UPDATE skilltree SET acknowledged_level = ? WHERE id = ?",
+            (level_for_xp(total_xp, TREE_LEVEL_BASE), tree_id),
+        )
+    # characterclass arrives as a whole new table, so it has no rows predating
+    # its own column and nothing to stamp.
+
+
 def _run_migrations():
     conn = sqlite3.connect(db_path)
     for table, column, definition in _MIGRATIONS:
@@ -58,6 +94,7 @@ def _run_migrations():
             backfill = _BACKFILLS.get((table, column))
             if backfill:
                 conn.execute(backfill)
+    _stamp_existing_level_watermarks(conn)
     for table, old_column, new_column in _RENAMED_COLUMNS:
         cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
         if old_column in cols and new_column not in cols:

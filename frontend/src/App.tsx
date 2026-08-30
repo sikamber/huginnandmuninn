@@ -15,7 +15,9 @@ import { SchedulePage } from "./components/schedule-page";
 import { InboxPage } from "./components/inbox-page";
 import { ReviewPage } from "./components/review-page";
 import { FocusPage } from "./components/focus-page";
+import { CharacterPage } from "./components/character-page";
 import { RewardToastProvider } from "./components/reward-toast";
+import { LevelUpCelebration } from "./components/level-up-overlay";
 
 export const MODES = [
   { id: "focus", label: "Focus", component: FocusPage },
@@ -24,6 +26,7 @@ export const MODES = [
   { id: "quest-log", label: "Quest Log", component: QuestLogPage },
   { id: "available-quests", label: "Available Quests", component: AvailableQuestsPage },
   { id: "schedule", label: "Schedule", component: SchedulePage },
+  { id: "character", label: "Character", component: CharacterPage },
   { id: "settings", label: "Settings", component: SettingsPage }
 ] as const
 
@@ -91,6 +94,7 @@ export default function App() {
             </div>
           )}
         </div>
+        <LevelUpCelebration />
         {import.meta.env.DEV && <ReactQueryDevtools />}
       </RewardToastProvider>
     </QueryClientProvider>

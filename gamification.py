@@ -3,8 +3,10 @@
 Level curve: level n costs `base * n` XP on top of the previous level, so the
 cumulative XP to reach level n is the triangular number base * n(n+1)/2
 (100 / 300 / 600 ... for skills). Skill trees use the same curve on the total
-XP of their skills, with a 10x base (1000 / 3000 / 6000 ...). Levels are always
-computed from XP, never stored, so tuning these constants re-levels everything.
+XP of their skills, with a 10x base (1000 / 3000 / 6000 ...), and character
+classes use it again on the total XP of their trees, with another 10x
+(10000 / 30000 / 60000 ...). Levels are always computed from XP, never stored,
+so tuning these constants re-levels everything.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from typing import Literal
 
 SKILL_LEVEL_BASE = 100
 TREE_LEVEL_BASE = SKILL_LEVEL_BASE * 10
+CLASS_LEVEL_BASE = TREE_LEVEL_BASE * 10
 
 RegenMode = Literal["none", "fixed", "proportional"]
 

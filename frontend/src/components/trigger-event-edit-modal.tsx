@@ -3,7 +3,7 @@ import type { TriggerEvent } from "../queries/trigger-events"
 import { useTriggerEventRewards } from "../queries/trigger-events"
 import type { Reward } from "../queries/actionables"
 import { useCreateTriggerEvent, useUpdateTriggerEvent, useSetTriggerEventRewards, type TriggerRewardInput } from "../mutations/trigger-events"
-import { useGamifications } from "../queries/gamifications"
+import { allSkills, useGamifications } from "../queries/gamifications"
 import { Modal } from "./modal"
 import { TrashIcon, PlusIcon } from "@heroicons/react/24/outline"
 
@@ -69,10 +69,7 @@ function TriggerEventEditForm({ target, initialRewards, onClose }: {
   const setRewards = useSetTriggerEventRewards()
   const pending = createTriggerEvent.isPending || updateTriggerEvent.isPending || setRewards.isPending
 
-  const skillOptions = [
-    ...(gamification?.skillTrees.flatMap((t) => t.skills) ?? []),
-    ...(gamification?.orphanSkills ?? []),
-  ]
+  const skillOptions = allSkills(gamification)
   const resourceOptions = gamification?.resources ?? []
 
   function updateRow(index: number, patch: Partial<RewardRow>) {

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { gamificationsKey, type RegenMode } from "../queries/gamifications"
+import { gamificationsKey, type LevelKind, type RegenMode } from "../queries/gamifications"
 
 async function request(url: string, method: "POST" | "PATCH", body: unknown) {
   const res = await fetch(url, {
@@ -23,11 +23,41 @@ export function useSpendResource() {
   })
 }
 
+export function useCreateClass() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ title, text, unlocked }: { title: string; text?: string; unlocked?: boolean }) =>
+      request("/classes", "POST", { title, text, unlocked: unlocked ?? true }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: gamificationsKey }),
+  })
+}
+
+export function useUpdateClass() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ classId, title, text, unlocked }: {
+      classId: string
+      title?: string
+      text?: string
+      unlocked?: boolean
+    }) => request(`/classes/${classId}`, "PATCH", { title, text, unlocked }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: gamificationsKey }),
+  })
+}
+
 export function useCreateSkillTree() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ title, text }: { title: string; text?: string }) =>
-      request("/skill-trees", "POST", { title, text }),
+    mutationFn: ({ title, characterClassId, text }: {
+      title: string
+      characterClassId?: string | null
+      text?: string
+    }) =>
+      request("/skill-trees", "POST", {
+        title,
+        character_class_id: characterClassId ?? null,
+        text,
+      }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: gamificationsKey }),
   })
 }
@@ -35,8 +65,31 @@ export function useCreateSkillTree() {
 export function useUpdateSkillTree() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ skillTreeId, title, text }: { skillTreeId: string; title?: string; text?: string }) =>
-      request(`/skill-trees/${skillTreeId}`, "PATCH", { title, text }),
+    mutationFn: ({ skillTreeId, title, characterClassId, text }: {
+      skillTreeId: string
+      title?: string
+      /** null detaches the tree from its class; undefined leaves it alone. */
+      characterClassId?: string | null
+      text?: string
+    }) =>
+      request(`/skill-trees/${skillTreeId}`, "PATCH", {
+        title,
+        character_class_id: characterClassId,
+        clear_class: characterClassId === null,
+        text,
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: gamificationsKey }),
+  })
+}
+
+/** Moves the server-side watermark so a celebration is never shown twice. The
+ *  level travelled with the pending entry, so a stale client can't swallow a
+ *  level-up it hasn't actually displayed. */
+export function useAcknowledgeLevelUps() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (entries: { kind: LevelKind; id: string; level: number }[]) =>
+      request("/gamification/level-ups/ack", "POST", entries),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: gamificationsKey }),
   })
 }

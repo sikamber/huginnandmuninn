@@ -34,6 +34,11 @@ export default defineConfig({
   ],
   server: {
     host: true,
+    // Prefix allowlist — anything not listed here is served as the SPA's own
+    // index.html instead of reaching the backend, so the fetch "succeeds" and
+    // then dies on JSON parsing. Production hands *everything* to the backend
+    // (Caddy is a blanket reverse_proxy), so a missing entry here is invisible
+    // outside dev: every new top-level API path in main.py must be added.
     proxy: {
       "/actionables": backendTarget,
       "/chat": backendTarget,
@@ -44,12 +49,24 @@ export default defineConfig({
       "/review": backendTarget,
       "/log-entries": backendTarget,
       "/quests": backendTarget,
+      "/quest-lines": backendTarget,
+      "/subjects": backendTarget,
+      "/gm-notes": backendTarget,
       "/ai-calls": backendTarget,
       "/jobs": backendTarget,
       "/gamification": backendTarget,
+      "/classes": backendTarget,
       "/skill-trees": backendTarget,
       "/skills": backendTarget,
       "/resources": backendTarget,
+      "/rewards": backendTarget,
+      "/time-events": backendTarget,
+      "/recurring-time-event-templates": backendTarget,
+      "/trigger-events": backendTarget,
+      "/recurring-task-templates": backendTarget,
+      "/recreate-rules": backendTarget,
+      "/export": backendTarget,
+      "/import": backendTarget,
     },
   },
 })

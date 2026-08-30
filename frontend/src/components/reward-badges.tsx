@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { Reward } from "../queries/actionables";
-import { useGamifications } from "../queries/gamifications";
+import { allSkills, useGamifications } from "../queries/gamifications";
 import { SparklesIcon, ArrowTrendingUpIcon, ArrowTrendingDownIcon } from "@heroicons/react/24/outline";
 
 export function formatAmount(amount: number): string {
@@ -11,8 +11,7 @@ export function useSkillAndResourceLookup() {
   const { data } = useGamifications();
   return useMemo(() => {
     const skills = new Map<string, { title: string }>();
-    for (const tree of data?.skillTrees ?? []) for (const s of tree.skills) skills.set(s.id, s);
-    for (const s of data?.orphanSkills ?? []) skills.set(s.id, s);
+    for (const s of allSkills(data)) skills.set(s.id, s);
     const resources = new Map<string, { title: string; positive: boolean }>();
     for (const r of data?.resources ?? []) resources.set(r.id, r);
     return { skills, resources };

@@ -16,6 +16,8 @@ from .subject import SubjectFields as SubjectFields, Subject as Subject
 from .ai_call import AICallFields as AICallFields, AICall as AICall
 from .log_entry import LogEntryFields as LogEntryFields, LogEntry as LogEntry
 from .gamification import (
+    CharacterClassFields as CharacterClassFields,
+    CharacterClass as CharacterClass,
     SkillTreeFields as SkillTreeFields,
     SkillTree as SkillTree,
     SkillFields as SkillFields,

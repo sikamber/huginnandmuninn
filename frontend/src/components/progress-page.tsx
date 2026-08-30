@@ -1,25 +1,10 @@
 import { useState } from "react";
 import type { Energy } from "./sidebar"
 import { AiChat } from "./ai-chat"
-import { useGamifications, type Skill, type Resource } from "../queries/gamifications"
-import { useSpendResource, useCreateSkillTree, useCreateSkill, useCreateResource, useUpdateResource } from "../mutations/gamifications"
+import { allSkillTrees, useGamifications, type Resource } from "../queries/gamifications"
+import { useSpendResource, useCreateClass, useCreateSkillTree, useUpdateSkillTree, useCreateSkill, useCreateResource, useUpdateResource } from "../mutations/gamifications"
 
-function LevelChip({ level }: { level: number }) {
-  return (
-    <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", padding: "0.1rem 0.4rem", marginLeft: "0.4rem", background: "var(--c-chip-neutral-bg)", color: "var(--c-accent)", border: "1px solid var(--c-chip-neutral-border)", fontWeight: 700, letterSpacing: "0.05em" }}>
-      LV {level}
-    </span>
-  );
-}
-
-function XpBar({ into, next }: { into: number; next: number }) {
-  const pct = next > 0 ? Math.min((into / next) * 100, 100) : 0;
-  return (
-    <div style={{ background: "var(--c-bg-muted)", height: 6, marginTop: "0.25rem" }}>
-      <div style={{ width: `${pct}%`, background: "var(--c-accent)", height: 6, boxShadow: "0 0 6px var(--c-accent-glow)" }} />
-    </div>
-  );
-}
+// Config surface only — levels and XP are shown on the Character page.
 
 function regenLabel(r: Resource): string | null {
   if (r.regenMode === "fixed")
@@ -73,7 +58,9 @@ function resourceToForm(r: Resource): ResourceForm {
 
 export function ProgressPage({ energy }: { energy: Energy | null }) {
   const { data, isLoading, isFetching, refetch } = useGamifications();
+  const [newClass, setNewClass] = useState("");
   const [newTree, setNewTree] = useState("");
+  const [newTreeClass, setNewTreeClass] = useState("");
   const [newSkill, setNewSkill] = useState("");
   const [newSkillTree, setNewSkillTree] = useState("");
   const [newResource, setNewResource] = useState<ResourceForm>(EMPTY_RESOURCE_FORM);
@@ -81,7 +68,9 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
   const [editResource, setEditResource] = useState<ResourceForm | null>(null);
 
   const spendResource = useSpendResource();
+  const createClass = useCreateClass();
   const createSkillTree = useCreateSkillTree();
+  const updateSkillTree = useUpdateSkillTree();
   const createSkill = useCreateSkill();
   const createResource = useCreateResource();
   const updateResource = useUpdateResource();
@@ -94,10 +83,26 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
     spendResource.mutate({ resourceId: r.id, amount }, { onError: onMutationError });
   }
 
+  function addClass() {
+    if (!newClass.trim()) return;
+    createClass.mutate({ title: newClass.trim() }, { onError: onMutationError });
+    setNewClass("");
+  }
+
   function addTree() {
     if (!newTree.trim()) return;
-    createSkillTree.mutate({ title: newTree.trim() }, { onError: onMutationError });
+    createSkillTree.mutate(
+      { title: newTree.trim(), characterClassId: newTreeClass || null },
+      { onError: onMutationError }
+    );
     setNewTree("");
+  }
+
+  function reassignTree(skillTreeId: string, characterClassId: string) {
+    updateSkillTree.mutate(
+      { skillTreeId, characterClassId: characterClassId || null },
+      { onError: onMutationError }
+    );
   }
 
   function addSkill() {
@@ -153,35 +158,21 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
 
   function getContext() {
     if (!data) return "";
-    const lines = ["[Current progress overview:"];
-    for (const tree of data.skillTrees) {
-      lines.push(`Skill tree "${tree.title}" — level ${tree.level}, ${tree.totalXp} XP total`);
-      for (const s of tree.skills) lines.push(`  Skill "${s.title}" — level ${s.level}, ${s.xp} XP`);
+    const lines = ["[Current setup:"];
+    for (const c of data.classes) {
+      lines.push(`Class "${c.title}"${c.unlockedAt === null ? " (locked)" : ""}`);
+      for (const t of c.skillTrees) lines.push(`  Tree "${t.title}"`);
     }
-    for (const s of data.orphanSkills) lines.push(`Skill (no tree) "${s.title}" — level ${s.level}, ${s.xp} XP`);
+    for (const t of data.orphanSkillTrees) lines.push(`Tree (no class) "${t.title}"`);
+    for (const s of data.orphanSkills) lines.push(`Skill (no tree) "${s.title}"`);
     for (const r of data.resources) lines.push(`Resource "${r.title}": ${r.amount}${regenLabel(r) ? ` (${regenLabel(r)})` : ""}`);
     lines.push("]");
     return lines.join("\n") + "\n";
   }
 
-  function skillRow(s: Skill, indent: boolean) {
-    return (
-      <div key={s.id} style={{ padding: "0.35rem 0", paddingLeft: indent ? "0.75rem" : 0 }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>
-            {s.title}
-            <LevelChip level={s.level} />
-          </span>
-          <span style={{ fontSize: "0.75rem", color: "var(--c-text-muted)" }}>
-            {s.xpIntoLevel} / {s.xpForNextLevel} XP
-          </span>
-        </div>
-        <XpBar into={s.xpIntoLevel} next={s.xpForNextLevel} />
-      </div>
-    );
-  }
-
   if (isLoading || !data) return <div style={{ color: "var(--c-text-dim)" }}>Loading…</div>;
+
+  const trees = allSkillTrees(data);
 
   const inputStyle = { fontSize: "0.8rem", padding: "0.25rem 0.4rem", border: "1px solid var(--c-input-border)", background: "var(--c-input-bg)", color: "var(--c-text-primary)" };
   const btnStyle = { fontFamily: "var(--font-mono)", textTransform: "uppercase" as const, letterSpacing: "0.05em", fontSize: "0.75rem", padding: "0.25rem 0.6rem", background: "var(--c-accent)", color: "var(--c-accent-text)", fontWeight: 700, border: "none", cursor: "pointer" };
@@ -256,32 +247,32 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
       </div>
 
       <div style={{ display: "grid", gap: "1rem" }}>
-        {data.skillTrees.map(tree => (
-          <div key={tree.id} className="hud-panel hud-clip" style={{ padding: "1rem" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
-              <span style={{ fontWeight: 700, fontSize: "0.95rem", color: "var(--c-text-primary)" }}>
-                {tree.title}
-                <LevelChip level={tree.level} />
-              </span>
-              <span style={{ fontSize: "0.75rem", color: "var(--c-text-muted)" }}>
-                {tree.xpIntoLevel} / {tree.xpForNextLevel} XP
-              </span>
-            </div>
-            <XpBar into={tree.xpIntoLevel} next={tree.xpForNextLevel} />
-            <div style={{ marginTop: "0.5rem" }}>
-              {tree.skills.length === 0
-                ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no skills yet</div>
-                : tree.skills.map(s => skillRow(s, true))}
-            </div>
+        <div className="hud-panel hud-clip" style={{ padding: "1rem" }}>
+          <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Structure</div>
+          <div style={{ fontSize: "0.75rem", color: "var(--c-text-dim)", marginBottom: "0.6rem" }}>
+            Levels and XP live on the Character page. This is where the hierarchy is wired up.
           </div>
-        ))}
-
-        {data.orphanSkills.length > 0 && (
-          <div className="hud-panel hud-clip" style={{ padding: "1rem" }}>
-            <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Skills without a tree</div>
-            {data.orphanSkills.map(s => skillRow(s, false))}
-          </div>
-        )}
+          {trees.length === 0
+            ? <div style={{ color: "var(--c-text-dim)", fontSize: "0.8rem" }}>no skill trees yet</div>
+            : trees.map((tree, i) => (
+              <div key={tree.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap", padding: "0.4rem 0", borderTop: i > 0 ? "1px solid var(--c-border-light)" : undefined }}>
+                <span style={{ fontSize: "0.9rem", color: "var(--c-text-primary)" }}>
+                  {tree.title}
+                  <span style={{ fontSize: "0.7rem", color: "var(--c-text-dim)", marginLeft: "0.4rem" }}>
+                    {tree.skills.length} skill{tree.skills.length === 1 ? "" : "s"}
+                  </span>
+                </span>
+                <select
+                  style={inputStyle}
+                  value={tree.characterClassId ?? ""}
+                  onChange={e => reassignTree(tree.id, e.target.value)}
+                >
+                  <option value="">no class</option>
+                  {data.classes.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                </select>
+              </div>
+            ))}
+        </div>
 
         <div className="hud-panel hud-clip" style={{ padding: "1rem" }}>
           <div style={{ fontWeight: 700, fontSize: "0.95rem", marginBottom: "0.5rem", color: "var(--c-text-primary)" }}>Resources</div>
@@ -294,14 +285,22 @@ export function ProgressPage({ energy }: { energy: Energy | null }) {
         <div style={{ border: "1px dashed var(--c-border)", padding: "1rem" }}>
           <div style={{ fontWeight: 700, fontSize: "0.85rem", marginBottom: "0.6rem", color: "var(--c-text-muted)" }}>Add (POC)</div>
           <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
+            <input style={inputStyle} placeholder="New class" value={newClass} onChange={e => setNewClass(e.target.value)} />
+            <button style={btnStyle} onClick={addClass}>Add class</button>
+          </div>
+          <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
             <input style={inputStyle} placeholder="New skill tree" value={newTree} onChange={e => setNewTree(e.target.value)} />
+            <select style={inputStyle} value={newTreeClass} onChange={e => setNewTreeClass(e.target.value)}>
+              <option value="">no class</option>
+              {data.classes.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+            </select>
             <button style={btnStyle} onClick={addTree}>Add tree</button>
           </div>
           <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem", flexWrap: "wrap" }}>
             <input style={inputStyle} placeholder="New skill" value={newSkill} onChange={e => setNewSkill(e.target.value)} />
             <select style={inputStyle} value={newSkillTree} onChange={e => setNewSkillTree(e.target.value)}>
               <option value="">no tree</option>
-              {data.skillTrees.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+              {trees.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
             <button style={btnStyle} onClick={addSkill}>Add skill</button>
           </div>
